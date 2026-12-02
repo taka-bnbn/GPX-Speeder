@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Takaya Mizumaki
+// SPDX-License-Identifier: BSD-3-Clause
+
 export const EARTH_RADIUS_M = 6371008.8;
 
 export function haversine(a, b) {

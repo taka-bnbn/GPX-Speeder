@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Takaya Mizumaki
+// SPDX-License-Identifier: BSD-3-Clause
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { enrichPoints, formatTime, haversine, nearestPoint, normalizeTelemetry, summarize, toCsv, toGpx } from '../src/telemetry.js';

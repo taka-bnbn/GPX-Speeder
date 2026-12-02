@@ -1,9 +1,13 @@
 <!doctype html>
-<html lang="ja">
+<!--
+  SPDX-FileCopyrightText: 2026 Takaya Mizumaki
+  SPDX-License-Identifier: BSD-3-Clause
+-->
+<html lang="ja" data-site-style="simple">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#07111f" />
+    <meta name="theme-color" content="#f5f8e6" />
     <meta
       name="description"
       content="GoPro動画やGPXから速度とルートを確認し、速度メーター付き動画を書き出します。"
@@ -17,43 +21,42 @@
           <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span>GPX SPEEDER</span>
         </a>
-        <div class="privacy-chip"><span></span> ファイルはPCの外に出ません</div>
+        <nav class="site-nav" aria-label="メインメニュー">
+          <a href="#overlayGallery">デザイン</a>
+        </nav>
+        <label class="appearance-choice"><span>外観</span>
+          <select id="siteStyle">
+            <option value="simple">シンプル</option>
+            <option value="blocks">ブロック風</option>
+          </select>
+        </label>
       </header>
 
       <main>
         <section class="hero" id="hero">
-          <div class="hero-copy">
-            <p class="eyebrow">GOPRO GPS TELEMETRY</p>
-            <h1>走った記録を、<br /><em>景色とデータ</em>で見る。</h1>
-            <p class="lead">
-              GoProの動画やGPXから速度・距離・ルートを確認できます。GPSが入っていない動画には、別のGPXを合わせられます。
-            </p>
-            <div class="compatibility">
-              <span>Windows 11</span><span>Edge</span><span>Chrome</span><span>macOS</span>
-            </div>
+          <div class="hero-stage">
+            <img class="hero-art" id="heroArt" src="/voxel-route.webp" alt="" fetchpriority="high" />
           </div>
 
           <div class="upload-card" id="dropZone">
-            <div class="upload-icon" aria-hidden="true">
-              <svg viewBox="0 0 48 48"><path d="M24 33V13m0 0-8 8m8-8 8 8M12 31v5a3 3 0 0 0 3 3h18a3 3 0 0 0 3-3v-5"/></svg>
+            <div class="upload-icon" aria-hidden="true"><i></i></div>
+            <div class="upload-copy">
+              <h1>MP4・GPXを読み込む</h1>
+              <p>ここにドロップするか、ファイルを選択してください。</p>
             </div>
-            <h2>MP4・GPXを読み込む</h2>
-            <p>ファイルをドロップするか、下のボタンから選択</p>
             <div class="file-actions">
-            <label class="primary-button" for="fileInput">動画を選択</label>
-            <input id="fileInput" type="file" accept="video/mp4,.mp4" />
-            <label class="secondary-button" for="gpxInput">GPXを選択</label>
-            <input id="gpxInput" type="file" accept=".gpx,application/gpx+xml" />
+              <label class="primary-button" for="fileInput">動画を選択</label>
+              <input id="fileInput" type="file" accept="video/mp4,.mp4" />
+              <label class="secondary-button" for="gpxInput">GPXを選択</label>
+              <input id="gpxInput" type="file" accept=".gpx,application/gpx+xml" />
+              <button class="demo-button" id="demoButton" type="button">デモを見る</button>
             </div>
-            <button class="text-button" id="demoButton" type="button">まずはデモデータを見る</button>
-            <p class="file-note">大きな動画もアップロードせず、ブラウザ内で解析します</p>
           </div>
         </section>
 
         <section class="progress-panel hidden" id="progressPanel" aria-live="polite">
           <div class="progress-head">
             <div>
-              <p class="eyebrow">ANALYZING</p>
               <h2 id="progressTitle">GPSデータを探しています</h2>
             </div>
             <span id="progressPercent">0%</span>
@@ -65,7 +68,6 @@
         <section class="error-panel hidden" id="errorPanel" aria-live="assertive">
           <div class="error-icon">!</div>
           <div>
-            <p class="eyebrow">GPS DATA NOT FOUND</p>
             <h2 id="errorTitle">この動画にはGPSトラックがありません</h2>
             <p id="errorMessage"></p>
             <ul id="errorHints"></ul>
@@ -103,7 +105,12 @@
             </div>
           </section>
 
-          <div class="metric-grid">
+          <div class="sensor-strip hidden" id="sensorStrip">
+            <div><b>合成加速度</b> <strong id="currentAcceleration">—</strong> G</div>
+            <p>GoProの3軸加速度（重力を含む）</p>
+          </div>
+
+          <div class="metric-grid" id="metricGrid">
             <article class="metric accent"><span>現在速度</span><strong id="currentSpeed">0.0</strong><small>km/h</small></article>
             <article class="metric"><span>最高速度</span><strong id="maxSpeed">—</strong><small>km/h</small></article>
             <article class="metric"><span>距離</span><strong id="distance">—</strong><small>km</small></article>
@@ -117,13 +124,13 @@
               <div class="video-shell">
                 <video id="video" controls playsinline preload="metadata"></video>
                 <div class="demo-video hidden" id="demoVideo">
-                  <div class="demo-orbit"></div><span>DEMO<br/>RIDE</span>
+                  <span>デモ走行</span>
                 </div>
-                <div class="speed-hud"><b id="hudSpeed">0</b><span>km/h</span></div>
+                <div class="speed-hud" id="speedHud"><b id="hudSpeed">0</b><span>km/h</span></div>
               </div>
             </article>
 
-            <article class="panel map-panel">
+            <article class="panel map-panel" id="mapPanel">
               <div class="panel-heading"><h3>ルート</h3><span id="coordLabel">—</span></div>
               <div id="map" aria-label="GPSルート地図"></div>
             </article>
@@ -142,52 +149,61 @@
           </article>
 
           <div class="data-note">
-            <span class="pulse-dot"></span>
             <p id="qualityNote">GPSサンプルを解析しました。</p>
           </div>
         </section>
 
-        <section class="how-it-works">
-          <p class="eyebrow">HOW IT WORKS</p>
-          <h2>3ステップで、走行を振り返る。</h2>
-          <div class="steps">
-            <article><span>01</span><h3>ファイルを選ぶ</h3><p>GoProで撮った元のMP4、またはGPS機器やスマホのGPXを選択します。</p></article>
-            <article><span>02</span><h3>動画とログを合わせる</h3><p>別のGPXを使う場合は、動画に合うようGPXの開始位置を調整します。</p></article>
-            <article><span>03</span><h3>見る・書き出す</h3><p>速度とルートを動画に同期。CSVとGPXでほかのアプリにも渡せます。</p></article>
-          </div>
+        <section class="overlay-gallery" id="overlayGallery" aria-labelledby="galleryTitle">
+          <h2 id="galleryTitle">オーバーレイのデザイン</h2>
+          <p>選んだデザインは書き出し画面で変更できます。</p>
+          <div class="gallery-options" id="galleryOptions" role="group" aria-labelledby="galleryTitle"></div>
         </section>
       </main>
 
-      <dialog id="exportDialog" class="export-dialog">
+      <dialog id="exportDialog" class="export-dialog" aria-labelledby="exportTitle">
         <div class="dialog-head">
-          <div><h2>動画を書き出す</h2></div>
+          <h2 id="exportTitle">動画を書き出す</h2>
           <button id="closeExportButton" type="button" aria-label="閉じる">×</button>
         </div>
-        <p class="dialog-copy">動画に重ねたい項目を選んでください。</p>
         <div class="export-preview">
-          <div class="preview-frame"><canvas id="overlayPreview" aria-label="書き出しプレビュー"></canvas></div>
-          <fieldset class="overlay-options" id="overlayOptions">
-            <legend>動画に重ねる項目</legend>
-            <label><input type="checkbox" role="switch" name="speed" checked /> 速度</label>
-            <label><input type="checkbox" role="switch" name="route" /> ミニルート</label>
-            <label><input type="checkbox" role="switch" name="altitude" /> 標高</label>
-            <label><input type="checkbox" role="switch" name="distance" /> 距離</label>
-            <label><input type="checkbox" role="switch" name="elapsed" /> 経過時間</label>
-          </fieldset>
-          <label>速度メーターの表示
-            <select id="overlayStyle">
-              <option value="gauge">ラウンドゲージ</option>
-              <option value="compact">コンパクト表示</option>
-            </select>
-          </label>
-          <label>動画形式
-            <select id="exportFormat"></select>
-          </label>
+          <div class="preview-frame">
+            <canvas id="overlayPreview" aria-label="書き出しプレビュー"></canvas>
+            <div class="preview-scrub hidden" id="previewScrub">
+              <label for="previewTime">再生位置</label>
+              <input id="previewTime" type="range" min="0" max="1" value="0" step="any" />
+              <output id="previewTimeLabel" for="previewTime">0:00</output>
+            </div>
+          </div>
+          <div class="export-controls" id="exportControls">
+            <fieldset class="theme-options">
+              <legend>デザイン</legend>
+              <div class="theme-choices" id="themeChoices"></div>
+            </fieldset>
+            <fieldset class="overlay-options" id="overlayOptions">
+              <legend>動画に重ねる項目</legend>
+              <label><input type="checkbox" role="switch" name="speed" checked /> 速度</label>
+              <label><input type="checkbox" role="switch" name="route" /> ミニルート</label>
+              <label><input type="checkbox" role="switch" name="altitude" /> 標高</label>
+              <label><input type="checkbox" role="switch" name="distance" /> 距離</label>
+              <label><input type="checkbox" role="switch" name="elapsed" /> 経過時間</label>
+              <label title="GoProの3軸合成加速度（重力を含む）"><input type="checkbox" role="switch" name="acceleration" /> 加速度（G）</label>
+            </fieldset>
+            <p class="acceleration-note hidden" id="accelerationNote">3軸の合成加速度です。重力を含み、静止時は約1 Gです。</p>
+            <label id="overlayStyleLabel">速度メーターの表示
+              <select id="overlayStyle">
+                <option value="gauge">ラウンドゲージ</option>
+                <option value="compact">コンパクト表示</option>
+              </select>
+            </label>
+            <label>動画形式
+              <select id="exportFormat"></select>
+            </label>
+          </div>
         </div>
         <div class="export-progress hidden" id="exportProgress">
           <div><span id="exportStatus">準備中…</span><strong id="exportPercent">0%</strong></div>
           <div class="progress-track"><i id="exportProgressBar"></i></div>
-          <small>実時間で再生しながら書き出します。この画面を開いたままお待ちください。</small>
+          <small id="exportMethod"></small>
         </div>
         <div class="dialog-actions">
           <button class="secondary-button" id="cancelExportButton" type="button">キャンセル</button>
@@ -195,7 +211,7 @@
         </div>
       </dialog>
 
-      <footer><span>GPX Speeder</span><p>すべての処理はこのブラウザ内で行われます。</p></footer>
+      <footer><span>ファイルは端末内で処理されます</span><a href="https://github.com/taka-bnbn/GPX-Speeder">GitHub</a></footer>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

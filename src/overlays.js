@@ -1,4 +1,14 @@
+// SPDX-FileCopyrightText: 2026 Takaya Mizumaki
+// SPDX-License-Identifier: BSD-3-Clause
+
 import { formatTime } from './telemetry.js';
+
+export const overlayThemes = {
+  minimal: { name: 'シンプル', description: '白い数字だけ', accent: '#f0f4f6', paper: '#fff', muted: '#e6ebee', background: '#111820dc', radius: 5 },
+  pixel: { name: 'ピクセル', description: 'ブロック数字とライム色', accent: '#c1f85e', paper: '#f3ffe0', muted: '#d4e7bb', background: '#203e2bf2', radius: 0 },
+  classic: { name: 'クラシック', description: '円形またはコンパクト', accent: '#2ee8a6', paper: '#f5f8fb', muted: '#c0cdd5', background: '#040d14df', radius: 18 },
+  racing: { name: 'レーシング', description: 'オレンジのバーと傾斜パネル', accent: '#ffb23e', paper: '#fff6e7', muted: '#fae0b4', background: '#25201bf2', radius: 0 },
+};
 
 export function overlayScale(width, height) {
   return Math.min(width / 1920, height / 1080);
@@ -34,21 +44,151 @@ export function makeRouteOverlay(points) {
   return { path, locate: point => fit(vector(point)) };
 }
 
-export function drawAdditionalOverlays(ctx, width, height, point, time, options, route) {
-  const scale = overlayScale(width, height);
+function drawPanel(ctx, x, y, width, height, key) {
+  const theme = overlayThemes[key];
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.beginPath();
+  if (key === 'racing') {
+    ctx.moveTo(16, 0);
+    ctx.lineTo(width, 0);
+    ctx.lineTo(width - 16, height);
+    ctx.lineTo(0, height);
+    ctx.closePath();
+  } else if (key === 'pixel') {
+    ctx.moveTo(0, 8);
+    ctx.lineTo(8, 8);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(width - 8, 0);
+    ctx.lineTo(width - 8, 8);
+    ctx.lineTo(width, 8);
+    ctx.lineTo(width, height - 8);
+    ctx.lineTo(width - 8, height - 8);
+    ctx.lineTo(width - 8, height);
+    ctx.lineTo(8, height);
+    ctx.lineTo(8, height - 8);
+    ctx.lineTo(0, height - 8);
+    ctx.closePath();
+  } else {
+    ctx.roundRect(0, 0, width, height, theme.radius);
+  }
+  ctx.fillStyle = theme.background;
+  if (key === 'pixel') {
+    ctx.shadowColor = '#10251ddb';
+    ctx.shadowOffsetX = 5;
+    ctx.shadowOffsetY = 5;
+  }
+  ctx.fill();
+  if (key === 'pixel' || key === 'racing') {
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = theme.accent;
+    ctx.lineWidth = key === 'pixel' ? 5 : 2;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const pixelGlyphs = {
+  0: '111101101101111', 1: '010110010010111', 2: '111001111100111',
+  3: '111001111001111', 4: '101101111001001', 5: '111100111001111',
+  6: '111100111101111', 7: '111001010010010', 8: '111101111101111',
+  9: '111101111001111', '—': '000000111000000',
+};
+
+function drawPixelNumber(ctx, text, x, y, cell) {
+  Array.from(text).forEach((character, digit) => {
+    Array.from(pixelGlyphs[character]).forEach((bit, index) => {
+      if (bit === '1') ctx.fillRect(x + (4 * digit + index % 3) * cell, y + Math.floor(index / 3) * cell, cell, cell);
+    });
+  });
+}
+
+function drawSpeed(ctx, height, point, settings) {
+  const key = settings.theme;
+  const theme = overlayThemes[key];
+  const speed = point?.speed == null ? null : Math.max(0, point.speed) * 3.6;
+  const label = speed == null ? '—' : String(Math.round(speed));
+  const fraction = speed == null ? 0 : Math.min(speed / settings.speedScale, 1);
+  ctx.save();
+  ctx.translate(54, height - 54);
+  ctx.textBaseline = 'middle';
+
+  if (key === 'classic' && settings.style === 'gauge') {
+    const radius = 84, x = radius, y = -radius;
+    const start = Math.PI * .72, sweep = Math.PI * 1.56;
+    ctx.lineWidth = 12;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#181f23df';
+    ctx.beginPath();
+    ctx.arc(x, y, radius, start, start + sweep);
+    ctx.stroke();
+    if (fraction > 0) {
+      ctx.strokeStyle = theme.accent;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, start, start + sweep * fraction);
+      ctx.stroke();
+    }
+    ctx.fillStyle = theme.background;
+    ctx.beginPath();
+    ctx.arc(x, y, radius - 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = theme.paper;
+    ctx.font = 'bold 55px Arial, sans-serif';
+    ctx.fillText(label, x, y - 5);
+    ctx.fillStyle = theme.muted;
+    ctx.font = 'bold 18px Arial, sans-serif';
+    ctx.fillText('km/h', x, y + 34);
+  } else if (key === 'pixel') {
+    drawPanel(ctx, 0, -118, 245, 118, key);
+    ctx.fillStyle = theme.paper;
+    drawPixelNumber(ctx, label, 23, -89, 11);
+    ctx.fillStyle = theme.accent;
+    ctx.font = 'bold 24px monospace';
+    ctx.fillText('km/h', 161, -57);
+    for (let block = 0; block < 10; block++) {
+      ctx.fillStyle = block < Math.ceil(fraction * 10) ? theme.accent : '#537045';
+      ctx.fillRect(23 + block * 20, -19, 15, 5);
+    }
+  } else if (key === 'racing') {
+    drawPanel(ctx, 0, -116, 290, 116, key);
+    ctx.fillStyle = theme.accent;
+    ctx.font = 'italic bold 64px Arial, sans-serif';
+    ctx.fillText(label, 28, -67);
+    ctx.fillStyle = theme.muted;
+    ctx.font = 'italic bold 21px Arial, sans-serif';
+    ctx.fillText('KM/H', 178, -54);
+    for (let bar = 0; bar < 12; bar++) {
+      ctx.fillStyle = bar < Math.ceil(fraction * 12) ? theme.accent : '#69533b';
+      ctx.fillRect(29 + bar * 19, -26, 14, 9);
+    }
+  } else {
+    const panelWidth = key === 'minimal' ? 222 : 245;
+    drawPanel(ctx, 0, -90, panelWidth, 90, key);
+    ctx.fillStyle = key === 'minimal' ? theme.paper : theme.accent;
+    ctx.font = key === 'minimal' ? '500 56px Arial, sans-serif' : 'bold 54px Arial, sans-serif';
+    ctx.fillText(label, 21, -43);
+    ctx.fillStyle = theme.muted;
+    ctx.font = 'bold 19px Arial, sans-serif';
+    ctx.fillText('km/h', panelWidth - 72, -36);
+  }
+  ctx.restore();
+}
+
+export function drawTelemetryOverlays(ctx, width, height, point, time, settings, route, acceleration) {
+  const { options, theme: key } = settings;
+  const theme = overlayThemes[key];
+  const scale = overlayScale(width, height) * (settings.zoom ?? 1);
   ctx.save();
   ctx.scale(scale, scale);
-  const right = width / scale - 54;
-  const bottom = height / scale - 54;
-  const background = 'rgba(4, 13, 20, .78)';
-  if (options.route) {
+  const logicalWidth = width / scale, logicalHeight = height / scale;
+  const right = logicalWidth - 54, bottom = logicalHeight - 54;
+  if (options.speed) drawSpeed(ctx, logicalHeight, point, settings);
+  if (options.route && route) {
     ctx.save();
     ctx.translate(right - 300, 54);
-    ctx.beginPath();
-    ctx.roundRect(0, 0, 300, 230, 18);
-    ctx.fillStyle = background;
-    ctx.fill();
-    ctx.strokeStyle = '#2ee8a6';
+    drawPanel(ctx, 0, 0, 300, 230, key);
+    ctx.strokeStyle = theme.accent;
     ctx.lineWidth = 5;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
@@ -67,22 +207,20 @@ export function drawAdditionalOverlays(ctx, width, height, point, time, options,
   if (options.altitude) fields.push(['ALT', point?.alt == null ? '—' : `${Math.round(point.alt)} m`]);
   if (options.distance) fields.push(['DIST', point?.distance == null ? '—' : `${(point.distance / 1000).toFixed(2)} km`]);
   if (options.elapsed) fields.push(['TIME', formatTime(time)]);
+  if (options.acceleration) fields.push(['ACC', acceleration == null ? '—' : `${acceleration.toFixed(2)} G`]);
   if (fields.length) {
     ctx.translate(right - 294, bottom - fields.length * 55 - 24);
-    ctx.beginPath();
-    ctx.roundRect(0, 0, 294, fields.length * 55 + 24, 16);
-    ctx.fillStyle = background;
-    ctx.fill();
+    drawPanel(ctx, 0, 0, 294, fields.length * 55 + 24, key);
     ctx.textBaseline = 'middle';
     fields.forEach(([label, value], index) => {
       const y = 38 + index * 55;
       ctx.textAlign = 'left';
-      ctx.font = 'bold 23px Arial, sans-serif';
-      ctx.fillStyle = '#a9bac8';
+      ctx.font = key === 'pixel' ? 'bold 23px monospace' : 'bold 23px Arial, sans-serif';
+      ctx.fillStyle = theme.muted;
       ctx.fillText(label, 24, y);
       ctx.textAlign = 'right';
       ctx.font = 'bold 32px Arial, sans-serif';
-      ctx.fillStyle = '#f5f8fb';
+      ctx.fillStyle = theme.paper;
       ctx.fillText(value, 270, y);
     });
   }

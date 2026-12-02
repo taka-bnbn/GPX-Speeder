@@ -1,11 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Takaya Mizumaki
+// SPDX-License-Identifier: BSD-3-Clause
+
 import './style.css';
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
-import gpmfExtract from 'gpmf-extract';
-import goproTelemetry from 'gopro-telemetry';
-import { demoPoints, formatTime, nearestPoint, normalizeTelemetry, summarize, toCsv, toGpx } from './telemetry.js';
+import { demoPoints, formatTime, nearestPoint, summarize, toCsv, toGpx } from './telemetry.js';
 import { hasSpeedOverlap, parseGpx, pointAtVideoTime } from './gpx.js';
-import { drawAdditionalOverlays, makeRouteOverlay, overlayScale } from './overlays.js';
+import { drawTelemetryOverlays, makeRouteOverlay, overlayThemes } from './overlays.js';
+import { accelerationAtTime, analyzeGoPro } from './gopro.js';
 
 const $ = id => document.getElementById(id);
 const ui = Object.fromEntries([
@@ -15,7 +17,9 @@ const ui = Object.fromEntries([
   'demoVideo','hudSpeed','coordLabel','map','chartWrap','chart','chartCursor','cursorTime','axisMid','axisEnd','qualityNote',
   'exportDialog','closeExportButton','overlayStyle','exportFormat','exportProgress','exportStatus','exportPercent','exportProgressBar',
   'cancelExportButton','startExportButton','gpxInput','attachGpxButton','gpxControls','gpxFileName','gpxStatus',
-  'offsetLabel','gpxOffset','removeGpxButton','visualGrid','videoPanel','chartPanel','overlayPreview','overlayOptions'
+  'offsetLabel','gpxOffset','removeGpxButton','visualGrid','videoPanel','chartPanel','overlayPreview','overlayOptions',
+  'heroArt','galleryOptions','themeChoices','overlayStyleLabel','previewScrub','previewTime','previewTimeLabel','exportControls',
+  'sensorStrip','currentAcceleration','metricGrid','speedHud','mapPanel','accelerationNote','siteStyle','exportMethod'
 ].map(id => [id, $(id)]));
 const overlayInputs = Array.from(ui.overlayOptions.querySelectorAll('input'));
 
@@ -34,6 +38,9 @@ let marker = null;
 let animationTimer = null;
 let exportJob = null;
 let overlayRoute = null;
+let overlayTheme = 'minimal';
+let acceleration = [];
+let videoAnalysis = null;
 
 const markerIcon = L.divIcon({ className: 'route-marker', html: '<span></span>', iconSize: [22, 22], iconAnchor: [11, 11] });
 
@@ -62,7 +69,7 @@ function explainError(error, file) {
     : noTrack ? 'この動画にはGPSトラックがありません'
       : noSamples ? '動画から有効なGPS座標を取得できませんでした' : '動画を解析できませんでした';
   ui.errorMessage.textContent = noTrack
-    ? `${file.name} にGoProのGPSトラックが見つかりません。同じ走行を記録したGPXがあれば、この動画に追加できます。`
+    ? `${file.name} にGoProのGPS・加速度トラックが見つかりません。同じ走行を記録したGPXがあれば、この動画に追加できます。`
     : noSamples ? '撮影時にGPSを受信できていたか確認してください。同じ走行のGPXがあれば追加できます。' : message;
   ui.attachGpxButton.textContent = currentFile ? 'この動画にGPXを追加' : '別のGPXを選ぶ';
   ui.errorHints.innerHTML = '';
@@ -74,6 +81,21 @@ function explainError(error, file) {
   hints.forEach(text => { const li = document.createElement('li'); li.textContent = text; ui.errorHints.append(li); });
   showOnly('error');
   ui.errorPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function getVideoAnalysis(file) {
+  if (videoAnalysis?.file === file) return videoAnalysis;
+  if (videoAnalysis) videoAnalysis.signal.cancelled = true;
+  const job = { file, signal: { cancelled: false }, data: null };
+  videoAnalysis = job;
+  job.promise = analyzeGoPro(file, progress => {
+    if (videoAnalysis !== job || ui.progressPanel.classList.contains('hidden')) return;
+    setProgress(progress * 100, 'GoProのデータを解析しています', file.name);
+  }, job.signal).then(data => {
+    job.data = data;
+    return data;
+  });
+  return job;
 }
 
 async function analyzeFile(file) {
@@ -91,33 +113,15 @@ async function analyzeFile(file) {
   }
   clearInterval(animationTimer);
   showOnly('progress');
-  setProgress(2, 'GPSデータを探しています', `${file.name} ・ ${(file.size / 1024 / 1024).toFixed(1)} MB`);
+  setProgress(2, 'GPS・加速度データを探しています', `${file.name} ・ ${(file.size / 1024 / 1024).toFixed(1)} MB`);
   ui.progressPanel.scrollIntoView({ behavior: 'smooth', block: 'center' });
   try {
-    const extracted = await gpmfExtract(file, {
-      browserMode: true,
-      // Non-worker mode is more reliable when a valid MP4 has no gpmd track.
-      // Reads are still streamed in chunks and never uploaded.
-      useWorker: false,
-      cancellationToken: run,
-      progress: value => {
-        if (!run.cancelled) setProgress(Math.min(58, value * 0.58), '動画を読み取っています', `MP4メタデータを確認中… ${Math.round(value)}%`);
-      },
-    });
+    const data = await getVideoAnalysis(file).promise;
     if (run.cancelled) return;
-    setProgress(64, 'GPSサンプルを整えています', 'GPS5 / GPS9の座標と速度を解析中…');
-    const telemetry = await goproTelemetry(extracted, {
-      stream: ['GPS'], GPSFix: 2, GPSPrecision: 1000, WrongSpeed: 100, smooth: 2,
-      repeatSticky: true, tolerant: true,
-      progress: value => {
-        if (!run.cancelled) setProgress(64 + value * 32, 'GPSサンプルを整えています', '速度、距離、標高を計算中…');
-      },
-    });
-    if (run.cancelled) return;
-    const parsed = normalizeTelemetry(telemetry);
-    if (parsed.length < 2) throw new Error('GPMF GPS track has no valid GPS samples');
-    setProgress(100, '解析が完了しました', `${parsed.length.toLocaleString()}件のGPSサンプルを読み取りました`);
-    renderActivity(parsed, { name: file.name.replace(/\.[^.]+$/, ''), demo: false, file });
+    if (!data.hasTrack) throw new Error('Track not found');
+    if (data.gps.length < 2 && !data.acceleration.length) throw new Error('no valid GPS samples');
+    setProgress(100, '解析が完了しました', file.name);
+    renderActivity(data.gps, { name: file.name.replace(/\.[^.]+$/, ''), file, sensor: data.acceleration });
   } catch (error) {
     if (!run.cancelled) explainError(error, file);
   }
@@ -141,30 +145,49 @@ async function loadGpx(file) {
 }
 
 function renderGpx() {
-  const name = (currentFile?.name ?? gpx.name).replace(/\.[^.]+$/, '');
-  renderActivity(gpx.points, { name, file: currentFile, fromGpx: true });
+  const file = currentFile;
+  const name = (file?.name ?? gpx.name).replace(/\.[^.]+$/, '');
+  const job = file ? getVideoAnalysis(file) : null;
+  renderActivity(gpx.points, { name, file, fromGpx: true, sensor: job?.data?.acceleration });
+  if (job && !job.data) {
+    job.promise.then(data => {
+      if (videoAnalysis !== job || !gpx || currentFile !== file) return;
+      acceleration = data.acceleration;
+      updateSensorStrip();
+      if (ui.exportDialog.open && !exportJob) {
+        setOverlayAvailability();
+        refreshOverlayPreview();
+      }
+    }).catch(error => console.warn('GoPro telemetry could not be read:', error.message));
+  }
 }
 
-function renderActivity(nextPoints, { name, demo = false, file = null, fromGpx = false }) {
+function renderActivity(nextPoints, { name, demo = false, file = null, fromGpx = false, sensor = [] }) {
   clearInterval(animationTimer);
   points = nextPoints;
   timeline = fromGpx ? gpx.timeline : points;
+  acceleration = sensor;
   stats = summarize(points);
   const timed = timeline.length >= 2 && timeline.at(-1).cts > timeline[0].cts;
   const durationMs = timed ? timeline.at(-1).cts - timeline[0].cts : 0;
-  ui.sourceLabel.textContent = demo ? 'DEMO ACTIVITY' : fromGpx ? 'GPX' : 'GOPRO GPS';
+  ui.sourceLabel.textContent = demo ? 'DEMO ACTIVITY' : fromGpx ? 'GPX' : 'GOPRO';
   ui.activityName.textContent = name;
   const startDate = timeline[0]?.date ? new Date(timeline[0].date).toLocaleString('ja-JP') : demo ? '東京・デモルート' : fromGpx ? 'GPXログ' : 'GoPro GPS';
-  ui.activityMeta.textContent = `${startDate} ・ ${points.length.toLocaleString()} GPS samples`;
-  ui.maxSpeed.textContent = stats.maxSpeed == null ? '—' : (stats.maxSpeed * 3.6).toFixed(1);
-  ui.distance.textContent = (stats.distance / 1000).toFixed(2);
+  ui.activityMeta.textContent = points.length ? `${startDate} ・ GPS ${points.length.toLocaleString()}点` : '加速度データを検出';
+  ui.maxSpeed.textContent = stats?.maxSpeed == null ? '—' : (stats.maxSpeed * 3.6).toFixed(1);
+  ui.distance.textContent = stats ? (stats.distance / 1000).toFixed(2) : '—';
   ui.duration.textContent = timed ? formatTime(durationMs, true) : '—';
   ui.elevationGain.textContent = points.some(point => point.alt != null) ? Math.round(stats.elevationGain).toLocaleString() : '—';
-  ui.qualityNote.textContent = `${points.length.toLocaleString()}件のGPSサンプル`;
+  ui.qualityNote.textContent = points.length ? '' : '速度とルートを表示するには、同じ走行のGPXを追加してください。';
   ui.axisMid.textContent = formatTime(durationMs / 2);
   ui.axisEnd.textContent = formatTime(durationMs);
   ui.videoPanel.classList.toggle('hidden', !file && !demo);
-  ui.visualGrid.classList.toggle('route-only', !file && !demo);
+  ui.visualGrid.classList.toggle('route-only', (!file && !demo) || !points.length);
+  ui.mapPanel.classList.toggle('hidden', !points.length);
+  ui.metricGrid.classList.toggle('hidden', !points.length);
+  ui.speedHud.classList.toggle('hidden', !points.length);
+  ui.csvButton.classList.toggle('hidden', !points.length);
+  ui.gpxButton.classList.toggle('hidden', !points.length);
   ui.chartPanel.classList.toggle('hidden', !timed);
   ui.gpxControls.classList.toggle('hidden', !fromGpx);
   ui.offsetLabel.classList.toggle('hidden', !file || !timed);
@@ -181,9 +204,10 @@ function renderActivity(nextPoints, { name, demo = false, file = null, fromGpx =
   }
   if (demo) startDemoAnimation();
   showOnly('dashboard');
-  drawMap();
+  if (points.length) drawMap();
   if (timed) drawChart();
   updateSyncStatus();
+  updateSensorStrip();
   if (file) updateVideoPosition();
   else updatePlayback(timeline[0] ?? points[0], timeline[0]?.cts);
   ui.dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -220,7 +244,7 @@ function drawMap() {
     if (index === 0 || point.segment !== points[index - 1].segment) lines.push([]);
     lines.at(-1).push([point.lat, point.lon]);
   }
-  routeLine = L.polyline(lines, { color: '#2ee8a6', weight: 5, opacity: 0.92, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+  routeLine = L.polyline(lines, { color: '#378441', weight: 5, opacity: 0.92, lineCap: 'round', lineJoin: 'round' }).addTo(map);
   marker = L.marker(lines[0][0], { icon: markerIcon, zIndexOffset: 1000 }).addTo(map);
   map.invalidateSize();
   map.fitBounds(routeLine.getBounds(), { padding: [36, 36] });
@@ -251,7 +275,7 @@ function drawChart() {
   const altPath = path('alt', minAlt, Math.max(1, maxAlt - minAlt));
   const fill = gpx ? '' : `<path class="speed-area" d="${speedPath} L1000,238 L0,238 Z"/>`;
   ui.chart.innerHTML = `
-    <defs><linearGradient id="speedFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2ee8a6" stop-opacity=".42"/><stop offset="1" stop-color="#2ee8a6" stop-opacity=".02"/></linearGradient></defs>
+    <defs><linearGradient id="speedFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#79b843" stop-opacity=".37"/><stop offset="1" stop-color="#79b843" stop-opacity=".02"/></linearGradient></defs>
     <g class="grid-lines"><path d="M0 72H1000M0 127H1000M0 182H1000M0 238H1000"/></g>
     <path class="alt-line" d="${altPath}"/>${fill}<path class="speed-line" d="${speedPath}"/>`;
 }
@@ -260,7 +284,7 @@ function updateSyncStatus() {
   const playable = loadedFile && ui.video.readyState >= 2 && ui.video.videoWidth > 0 && Number.isFinite(ui.video.duration) && !ui.video.error;
   const hasTiming = timeline.length >= 2 && timeline.at(-1).cts > timeline[0].cts;
   const overlaps = playable && gpx && hasSpeedOverlap(timeline, ui.video.duration * 1000, offsetMs);
-  ui.renderButton.disabled = !playable || !points.length;
+  ui.renderButton.disabled = !playable || (!points.length && !acceleration.length);
   if (gpx) {
     if (!hasTiming) ui.gpxStatus.textContent = '時刻付きの地点が足りないため、ルートのみ表示できます。';
     else if (!loadedFile) ui.gpxStatus.textContent = '映像と合わせるには上の「動画を選択」からMP4を開いてください。';
@@ -272,13 +296,27 @@ function updateSyncStatus() {
 }
 
 function currentVideoPoint() {
-  const cts = ui.video.currentTime * 1000;
+  return pointForVideoTime(ui.video.currentTime * 1000);
+}
+
+function pointForVideoTime(cts) {
   return gpx ? pointAtVideoTime(timeline, cts, offsetMs) : nearestPoint(timeline, cts);
 }
 
 function updateVideoPosition() {
   if (!loadedFile || ui.dashboard.classList.contains('hidden')) return;
   updatePlayback(currentVideoPoint(), ui.video.currentTime * 1000 - offsetMs);
+  updateCurrentAcceleration();
+}
+
+function updateSensorStrip() {
+  ui.sensorStrip.classList.toggle('hidden', !acceleration.length);
+  updateCurrentAcceleration();
+}
+
+function updateCurrentAcceleration() {
+  const g = accelerationAtTime(acceleration, ui.video.currentTime * 1000);
+  ui.currentAcceleration.textContent = g == null ? '—' : g.toFixed(2);
 }
 
 function seekToPoint(point) {
@@ -327,23 +365,84 @@ function download(content, type, filename) {
 
 function availableFormats() {
   const candidates = [
-    { label: 'MP4（Windows / スマホ向け）', mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4' },
-    { label: 'WebM 高画質（Edge / Chrome / VLC）', mime: 'video/webm;codecs=vp9,opus', ext: 'webm' },
-    { label: 'WebM 互換（Edge / Chrome）', mime: 'video/webm;codecs=vp8,opus', ext: 'webm' },
+    { label: 'MP4（H.264）', mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4', codec: 'avc' },
+    { label: 'WebM（VP8）', mime: 'video/webm;codecs=vp8,opus', ext: 'webm', codec: 'vp8' },
+    { label: 'WebM（VP9）', mime: 'video/webm;codecs=vp9,opus', ext: 'webm', codec: 'vp9' },
   ];
   return candidates.filter(item => window.MediaRecorder?.isTypeSupported(item.mime));
 }
 
-function configureExportDialog() {
-  ui.exportFormat.innerHTML = '';
-  const formats = availableFormats();
-  formats.forEach((format, index) => {
-    const option = document.createElement('option');
-    option.value = String(index); option.textContent = format.label; ui.exportFormat.append(option);
-  });
-  if (!formats.length) {
-    const option = document.createElement('option'); option.textContent = 'このブラウザは動画出力に未対応です'; option.disabled = true; ui.exportFormat.append(option);
+function buildThemeChoices() {
+  for (const [key, theme] of Object.entries(overlayThemes)) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'gallery-option';
+    button.dataset.theme = key;
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    canvas.setAttribute('aria-hidden', 'true');
+    const title = document.createElement('strong');
+    title.textContent = theme.name;
+    const description = document.createElement('small');
+    description.textContent = theme.description;
+    button.append(canvas, title, description);
+    button.addEventListener('click', () => selectTheme(key));
+    ui.galleryOptions.append(button);
+
+    const card = document.createElement('label');
+    card.className = 'theme-choice';
+    card.style.setProperty('--swatch', theme.accent);
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'overlay-theme';
+    input.value = key;
+    const swatch = document.createElement('i');
+    swatch.setAttribute('aria-hidden', 'true');
+    card.append(input, swatch, theme.name);
+    ui.themeChoices.append(card);
+    input.addEventListener('change', () => selectTheme(key));
   }
+  selectTheme(overlayTheme);
+}
+
+function selectTheme(key) {
+  overlayTheme = key;
+  for (const button of ui.galleryOptions.children) {
+    button.setAttribute('aria-pressed', String(button.dataset.theme === key));
+  }
+  for (const input of ui.themeChoices.querySelectorAll('input')) input.checked = input.value === key;
+  if (ui.exportDialog.open) refreshOverlayPreview();
+}
+
+function drawGallery() {
+  const blockStyle = ui.siteStyle.value === 'blocks';
+  for (const button of ui.galleryOptions.children) {
+    const canvas = button.querySelector('canvas');
+    const { width, height } = canvas;
+    const ctx = canvas.getContext('2d');
+    if (blockStyle && ui.heroArt.naturalWidth) {
+      const sourceWidth = ui.heroArt.naturalHeight * width / height;
+      const left = (ui.heroArt.naturalWidth - sourceWidth) * .8;
+      ctx.drawImage(ui.heroArt, left, 0, sourceWidth, ui.heroArt.naturalHeight, 0, 0, width, height);
+    } else {
+      ctx.fillStyle = '#30363c';
+      ctx.fillRect(0, 0, width, height);
+      ctx.strokeStyle = '#454d54';
+      for (let offset = -height; offset < width; offset += 75) {
+        ctx.beginPath();
+        ctx.moveTo(offset, height);
+        ctx.lineTo(offset + height, 0);
+        ctx.stroke();
+      }
+    }
+    drawTelemetryOverlays(ctx, width, height, { speed: 17.3 }, 0, {
+      options: { speed: true }, theme: button.dataset.theme, style: 'gauge', speedScale: 120, zoom: 2.3,
+    });
+  }
+}
+
+function setOverlayAvailability() {
   const overlaps = !gpx || hasSpeedOverlap(timeline, ui.video.duration * 1000, offsetMs);
   const available = {
     speed: overlaps && timeline.some(point => point.speed != null),
@@ -351,66 +450,102 @@ function configureExportDialog() {
     altitude: timeline.some(point => point.alt != null),
     distance: timeline.length >= 2,
     elapsed: true,
+    acceleration: acceleration.length > 0,
   };
   for (const input of overlayInputs) input.disabled = !available[input.name];
-  overlayRoute = makeRouteOverlay(points);
+}
+
+function configureExportDialog() {
+  ui.exportFormat.innerHTML = '';
+  const formats = availableFormats();
+  formats.forEach((format, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = format.label;
+    ui.exportFormat.append(option);
+  });
+  if (!formats.length) {
+    const option = document.createElement('option');
+    option.textContent = 'このブラウザは動画出力に未対応です';
+    option.disabled = true;
+    ui.exportFormat.append(option);
+  }
+  setOverlayAvailability();
+  overlayRoute = points.length > 1 ? makeRouteOverlay(points) : null;
+  ui.previewScrub.classList.remove('hidden');
+  ui.previewTime.max = String(ui.video.duration);
+  ui.previewTime.value = String(ui.video.currentTime);
   ui.exportProgress.classList.add('hidden');
   ui.startExportButton.classList.remove('hidden');
   ui.cancelExportButton.textContent = 'キャンセル';
   refreshOverlayPreview();
 }
 
-function selectedOverlays() {
-  return Object.fromEntries(overlayInputs.map(input => [input.name, input.checked && !input.disabled]));
+function overlaySettings() {
+  const options = Object.fromEntries(overlayInputs.map(input => [input.name, input.checked && !input.disabled]));
+  return {
+    options,
+    theme: overlayTheme,
+    style: ui.overlayStyle.value,
+    speedScale: Math.max(60, Math.ceil((stats?.maxSpeed ?? 0) * 3.6 / 20) * 20),
+  };
 }
 
-function drawOverlayFrame(ctx, width, height, settings, point, time) {
+function paintOverlay(ctx, width, height, settings, time) {
+  drawTelemetryOverlays(ctx, width, height, pointForVideoTime(time), time, settings, overlayRoute,
+    accelerationAtTime(acceleration, time));
+}
+
+function drawOverlayFrame(ctx, width, height, settings, time) {
   ctx.drawImage(ui.video, 0, 0, width, height);
-  if (settings.options.speed) drawVideoOverlay(ctx, width, height, point, settings.style);
-  drawAdditionalOverlays(ctx, width, height, point, time, settings.options, overlayRoute);
+  paintOverlay(ctx, width, height, settings, time);
 }
 
 function refreshOverlayPreview() {
-  const options = selectedOverlays();
-  ui.overlayStyle.disabled = !options.speed;
-  ui.startExportButton.disabled = !ui.exportFormat.value || !Object.values(options).some(Boolean);
+  if (exportJob) return;
+  const settings = overlaySettings();
+  ui.overlayStyleLabel.classList.toggle('hidden', settings.theme !== 'classic' || !settings.options.speed);
+  ui.accelerationNote.classList.toggle('hidden', !settings.options.acceleration);
+  ui.startExportButton.disabled = !ui.exportFormat.value || !Object.values(settings.options).some(Boolean);
+  if (ui.video.readyState < 2) return;
   const preview = ui.overlayPreview;
-  const ratio = Math.min(480 / ui.video.videoWidth, 320 / ui.video.videoHeight, 1);
+  const ratio = Math.min(720 / ui.video.videoWidth, 460 / ui.video.videoHeight, 1);
   preview.width = Math.round(ui.video.videoWidth * ratio);
   preview.height = Math.round(ui.video.videoHeight * ratio);
-  drawOverlayFrame(preview.getContext('2d'), preview.width, preview.height,
-    { options, style: ui.overlayStyle.value }, currentVideoPoint(), ui.video.currentTime * 1000);
+  const time = ui.video.currentTime * 1000;
+  ui.previewTimeLabel.textContent = formatTime(time);
+  drawOverlayFrame(preview.getContext('2d'), preview.width, preview.height, settings, time);
 }
 
-function roundRect(ctx, x, y, w, h, r) {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath(); ctx.roundRect(x, y, w, h, radius); return ctx;
+function beginExport(method) {
+  ui.exportControls.inert = true;
+  ui.previewTime.disabled = true;
+  ui.exportProgress.classList.remove('hidden');
+  ui.startExportButton.classList.add('hidden');
+  ui.exportMethod.textContent = method;
+  ui.exportStatus.textContent = '準備中…';
+  ui.exportPercent.textContent = '0%';
+  ui.exportProgressBar.style.width = '0%';
 }
 
-function drawVideoOverlay(ctx, width, height, point, style) {
-  const scale = overlayScale(width, height);
-  const speed = point?.speed == null ? null : Math.max(0, point.speed) * 3.6;
-  const speedLabel = speed == null ? '—' : String(Math.round(speed));
-  const pad = 54 * scale;
-  ctx.save();
-  ctx.textBaseline = 'middle';
-  if (style === 'compact') {
-    const w = 250 * scale, h = 92 * scale, x = pad, y = height - pad - h;
-    roundRect(ctx, x, y, w, h, 14 * scale).fillStyle = 'rgba(4, 13, 20, .82)'; ctx.fill();
-    ctx.fillStyle = '#2ee8a6'; ctx.font = `700 ${52 * scale}px "Arial Narrow", Arial, sans-serif`; ctx.fillText(speedLabel, x + 24 * scale, y + h / 2);
-    ctx.fillStyle = '#dbe7ef'; ctx.font = `600 ${18 * scale}px Arial, sans-serif`; ctx.fillText('km/h', x + 132 * scale, y + h / 2 + 10 * scale);
-  } else {
-    const radius = 86 * scale, cx = pad + radius, cy = height - pad - radius;
-    ctx.lineWidth = 13 * scale; ctx.strokeStyle = 'rgba(255,255,255,.20)'; ctx.beginPath(); ctx.arc(cx, cy, radius, Math.PI * .72, Math.PI * 2.28); ctx.stroke();
-    if (speed != null) {
-      const end = Math.PI * .72 + Math.min(speed / 120, 1) * Math.PI * 1.56;
-      ctx.strokeStyle = '#2ee8a6'; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(cx, cy, radius, Math.PI * .72, end); ctx.stroke();
-    }
-    ctx.fillStyle = 'rgba(4, 13, 20, .82)'; ctx.beginPath(); ctx.arc(cx, cy, radius - 18 * scale, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#f5f8fb'; ctx.textAlign = 'center'; ctx.font = `700 ${54 * scale}px "Arial Narrow", Arial, sans-serif`; ctx.fillText(speedLabel, cx, cy - 4 * scale);
-    ctx.fillStyle = '#a9bac8'; ctx.font = `600 ${15 * scale}px Arial, sans-serif`; ctx.fillText('km/h', cx, cy + 38 * scale);
-  }
-  ctx.restore();
+function unlockExportControls() {
+  exportJob = null;
+  ui.exportControls.inert = false;
+  ui.previewTime.disabled = false;
+}
+
+function exportProgress(format, percent, time) {
+  ui.exportPercent.textContent = `${percent}%`;
+  ui.exportProgressBar.style.width = `${percent}%`;
+  ui.exportStatus.textContent = `${format.ext.toUpperCase()}を書き出し中 ・ ${formatTime(time)} / ${formatTime(ui.video.duration * 1000)}`;
+}
+
+function finishExport(data, format) {
+  download(data, `video/${format.ext}`, `${ui.activityName.textContent}-overlay.${format.ext}`);
+  ui.exportStatus.textContent = '書き出しが完了しました';
+  ui.exportPercent.textContent = '100%';
+  ui.exportProgressBar.style.width = '100%';
+  ui.cancelExportButton.textContent = '閉じる';
 }
 
 async function exportVideo() {
@@ -418,11 +553,45 @@ async function exportVideo() {
   const formats = availableFormats();
   const format = formats[Number(ui.exportFormat.value)] || formats[0];
   if (!format) return;
+  const settings = overlaySettings();
+  const ratio = Math.min(1, 1920 / Math.max(ui.video.videoWidth, ui.video.videoHeight));
+  const dimensions = {
+    width: Math.max(2, Math.round(ui.video.videoWidth * ratio / 2) * 2),
+    height: Math.max(2, Math.round(ui.video.videoHeight * ratio / 2) * 2),
+  };
+  if (globalThis.VideoEncoder && globalThis.VideoDecoder) {
+    const abort = new AbortController();
+    let finished = false;
+    exportJob = { cancel: () => abort.abort() };
+    beginExport('高速モードで処理中です。画面を開いたままお待ちください。');
+    try {
+      const { writeFastVideo } = await import('./fast-export.js');
+      const buffer = await writeFastVideo(loadedFile, {
+        format, dimensions, signal: abort.signal,
+        paint: (ctx, width, height, time) => paintOverlay(ctx, width, height, settings, time),
+        progress: (value, time) => exportProgress(format, Math.min(99, Math.floor(value * 100)), time * 1000),
+      });
+      finishExport(buffer, format);
+      finished = true;
+    } catch (error) {
+      if (abort.signal.aborted) {
+        ui.exportStatus.textContent = '書き出しをキャンセルしました。';
+        ui.startExportButton.classList.remove('hidden');
+      } else {
+        console.warn('WebCodecs export unavailable:', error.message);
+      }
+    } finally {
+      unlockExportControls();
+    }
+    if (finished || abort.signal.aborted) return;
+  }
+  exportInRealTime(format, settings, dimensions);
+}
+
+function exportInRealTime(format, settings, { width, height }) {
   const canvas = document.createElement('canvas');
-  const maxWidth = 1920;
-  const ratio = Math.min(1, maxWidth / ui.video.videoWidth);
-  canvas.width = Math.round(ui.video.videoWidth * ratio);
-  canvas.height = Math.round(ui.video.videoHeight * ratio);
+  canvas.width = width;
+  canvas.height = height;
   const ctx = canvas.getContext('2d', { alpha: false });
   const canvasStream = canvas.captureStream(30);
   const sourceStream = ui.video.captureStream?.();
@@ -431,24 +600,26 @@ async function exportVideo() {
   try {
     recorder = new MediaRecorder(canvasStream, { mimeType: format.mime, videoBitsPerSecond: 12_000_000, audioBitsPerSecond: 192_000 });
   } catch (error) {
+    canvasStream.getTracks().forEach(track => track.stop());
+    sourceStream?.getVideoTracks().forEach(track => track.stop());
+    ui.startExportButton.classList.remove('hidden');
+    ui.exportStatus.textContent = 'この形式では書き出せませんでした。';
     alert(`この形式では書き出せませんでした。別の形式を選んでください。\n${error.message}`); return;
   }
   const chunks = [];
   let cancelled = false;
   const original = { time: ui.video.currentTime, muted: ui.video.muted, controls: ui.video.controls, rate: ui.video.playbackRate };
-  const settings = { options: selectedOverlays(), style: ui.overlayStyle.value };
   const listeners = new AbortController();
   let raf = 0;
   const draw = () => {
     if (!exportJob) return;
-    drawOverlayFrame(ctx, canvas.width, canvas.height, settings, currentVideoPoint(), ui.video.currentTime * 1000);
+    drawOverlayFrame(ctx, canvas.width, canvas.height, settings, ui.video.currentTime * 1000);
     const percent = Math.min(100, Math.round((ui.video.currentTime / Math.max(.1, ui.video.duration)) * 100));
-    ui.exportPercent.textContent = `${percent}%`; ui.exportProgressBar.style.width = `${percent}%`;
-    ui.exportStatus.textContent = `${format.ext.toUpperCase()}を書き出し中 ・ ${formatTime(ui.video.currentTime * 1000)} / ${formatTime(ui.video.duration * 1000)}`;
+    exportProgress(format, percent, ui.video.currentTime * 1000);
     raf = requestAnimationFrame(draw);
   };
   const restore = () => {
-    exportJob = null;
+    unlockExportControls();
     listeners.abort();
     cancelAnimationFrame(raf);
     canvasStream.getTracks().forEach(track => track.stop());
@@ -463,9 +634,7 @@ async function exportVideo() {
   recorder.onstop = () => {
     restore();
     if (!cancelled && chunks.length) {
-      download(new Blob(chunks, { type: format.mime }), format.mime, `${ui.activityName.textContent}-overlay.${format.ext}`);
-      ui.exportStatus.textContent = '書き出しが完了しました'; ui.exportPercent.textContent = '100%';
-      ui.cancelExportButton.textContent = '閉じる';
+      finishExport(new Blob(chunks, { type: format.mime }), format);
     } else {
       ui.startExportButton.classList.remove('hidden');
       if (!cancelled) ui.exportStatus.textContent = '動画を出力できませんでした。別の形式を選んでください。';
@@ -485,17 +654,14 @@ async function exportVideo() {
   ui.video.addEventListener('error', () => cancel('動画の再生中にエラーが発生しました。'), { signal: listeners.signal });
   recorder.onerror = () => cancel('動画を出力できませんでした。別の形式を選んでください。');
   exportJob = { cancel: () => cancel('書き出しをキャンセルしました。') };
-  ui.exportProgress.classList.remove('hidden'); ui.startExportButton.classList.add('hidden');
-  ui.exportStatus.textContent = '準備中…';
-  ui.exportPercent.textContent = '0%';
-  ui.exportProgressBar.style.width = '0%';
+  beginExport('再生しながら書き出します。動画の長さと同程度かかります。');
   ui.video.pause();
   ui.video.controls = false;
   ui.video.muted = true;
   ui.video.playbackRate = 1;
   const startRecording = async () => {
     try {
-      drawOverlayFrame(ctx, canvas.width, canvas.height, settings, currentVideoPoint(), ui.video.currentTime * 1000);
+      drawOverlayFrame(ctx, canvas.width, canvas.height, settings, ui.video.currentTime * 1000);
       recorder.start(1000);
       draw();
       await ui.video.play();
@@ -571,6 +737,10 @@ ui.exportDialog.addEventListener('cancel', event => {
 });
 ui.video.addEventListener('timeupdate', updateVideoPosition);
 ui.video.addEventListener('seeked', updateVideoPosition);
+ui.video.addEventListener('seeked', () => { if (ui.exportDialog.open) refreshOverlayPreview(); });
+ui.previewTime.addEventListener('input', () => {
+  if (!exportJob) ui.video.currentTime = ui.previewTime.valueAsNumber;
+});
 ui.video.addEventListener('loadeddata', updateSyncStatus);
 ui.video.addEventListener('error', updateSyncStatus);
 ui.chartWrap.addEventListener('pointerdown', event => {
@@ -589,3 +759,10 @@ ui.csvButton.addEventListener('click', () => download('\uFEFF' + toCsv(points), 
 ui.gpxButton.addEventListener('click', () => download(toGpx(points, ui.activityName.textContent), 'application/gpx+xml', `${ui.activityName.textContent}.gpx`));
 
 window.addEventListener('beforeunload', () => { if (videoUrl) URL.revokeObjectURL(videoUrl); });
+buildThemeChoices();
+drawGallery();
+ui.heroArt.addEventListener('load', drawGallery);
+ui.siteStyle.addEventListener('change', () => {
+  document.documentElement.dataset.siteStyle = ui.siteStyle.value;
+  drawGallery();
+});

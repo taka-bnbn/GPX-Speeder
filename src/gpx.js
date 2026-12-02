@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Takaya Mizumaki
+// SPDX-License-Identifier: BSD-3-Clause
+
 import { haversine } from './telemetry.js';
 
 const children = (node, name) => Array.from(node.children).filter(child => child.localName === name);
