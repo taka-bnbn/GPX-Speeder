@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#07111f" />
     <meta
       name="description"
-      content="GoPro動画のGPSテレメトリから速度、距離、標高、ルートをブラウザ内で可視化します。"
+      content="GoPro動画やGPXから速度とルートを確認し、速度メーター付き動画を書き出します。"
     />
     <title>GPX Speeder — GoPro GPS Viewer</title>
   </head>
@@ -26,7 +26,7 @@
             <p class="eyebrow">GOPRO GPS TELEMETRY</p>
             <h1>走った記録を、<br /><em>景色とデータ</em>で見る。</h1>
             <p class="lead">
-              GoProのMP4を選ぶだけ。速度、距離、標高とルートを、動画の時間軸にぴったり重ねます。
+              GoProの動画やGPXから速度・距離・ルートを確認できます。GPSが入っていない動画には、別のGPXを合わせられます。
             </p>
             <div class="compatibility">
               <span>Windows 11</span><span>Edge</span><span>Chrome</span><span>macOS</span>
@@ -37,10 +37,14 @@
             <div class="upload-icon" aria-hidden="true">
               <svg viewBox="0 0 48 48"><path d="M24 33V13m0 0-8 8m8-8 8 8M12 31v5a3 3 0 0 0 3 3h18a3 3 0 0 0 3-3v-5"/></svg>
             </div>
-            <h2>GoPro動画をここへ</h2>
-            <p>MP4をドロップ、またはファイルを選択</p>
+            <h2>MP4・GPXを読み込む</h2>
+            <p>ファイルをドロップするか、下のボタンから選択</p>
+            <div class="file-actions">
             <label class="primary-button" for="fileInput">動画を選択</label>
             <input id="fileInput" type="file" accept="video/mp4,.mp4" />
+            <label class="secondary-button" for="gpxInput">GPXを選択</label>
+            <input id="gpxInput" type="file" accept=".gpx,application/gpx+xml" />
+            </div>
             <button class="text-button" id="demoButton" type="button">まずはデモデータを見る</button>
             <p class="file-note">大きな動画もアップロードせず、ブラウザ内で解析します</p>
           </div>
@@ -66,6 +70,7 @@
             <p id="errorMessage"></p>
             <ul id="errorHints"></ul>
             <button class="secondary-button" id="retryButton" type="button">別の動画を選ぶ</button>
+            <button class="secondary-button" id="attachGpxButton" type="button">この動画にGPXを追加</button>
           </div>
         </section>
 
@@ -78,11 +83,25 @@
             </div>
             <div class="actions">
               <button class="secondary-button" id="newVideoButton" type="button">別の動画</button>
-              <button class="render-button" id="renderButton" type="button">速度付き動画を出力</button>
+              <button class="render-button" id="renderButton" type="button">動画を書き出す</button>
               <button class="export-button" id="csvButton" type="button">CSV</button>
               <button class="export-button" id="gpxButton" type="button">GPX</button>
             </div>
           </div>
+
+          <section class="gpx-controls hidden" id="gpxControls" aria-label="GPXと動画の同期">
+            <div>
+              <strong id="gpxFileName"></strong>
+              <p id="gpxStatus" aria-live="polite"></p>
+            </div>
+            <div class="gpx-actions">
+              <label id="offsetLabel">GPXの開始位置（秒）
+                <input id="gpxOffset" type="number" value="0" step="any" aria-describedby="offsetHelp" />
+                <small id="offsetHelp">＋10で動画の10秒から、−10でGPXの10秒地点から表示</small>
+              </label>
+              <button class="secondary-button" id="removeGpxButton" type="button">GPXを外す</button>
+            </div>
+          </section>
 
           <div class="metric-grid">
             <article class="metric accent"><span>現在速度</span><strong id="currentSpeed">0.0</strong><small>km/h</small></article>
@@ -92,8 +111,8 @@
             <article class="metric"><span>獲得標高</span><strong id="elevationGain">—</strong><small>m</small></article>
           </div>
 
-          <div class="visual-grid">
-            <article class="panel video-panel">
+          <div class="visual-grid" id="visualGrid">
+            <article class="panel video-panel" id="videoPanel">
               <div class="panel-heading"><h3>映像</h3><span id="videoStatus">再生位置とデータが連動</span></div>
               <div class="video-shell">
                 <video id="video" controls playsinline preload="metadata"></video>
@@ -110,7 +129,7 @@
             </article>
           </div>
 
-          <article class="panel chart-panel">
+          <article class="panel chart-panel" id="chartPanel">
             <div class="panel-heading">
               <h3>速度プロファイル</h3>
               <div class="legend"><span class="legend-speed">速度</span><span class="legend-alt">標高</span></div>
@@ -132,8 +151,8 @@
           <p class="eyebrow">HOW IT WORKS</p>
           <h2>3ステップで、走行を振り返る。</h2>
           <div class="steps">
-            <article><span>01</span><h3>動画を選ぶ</h3><p>GoProで撮った元のMP4を選択。分割動画は1本ずつ確認できます。</p></article>
-            <article><span>02</span><h3>自動で解析</h3><p>GPS5 / GPS9テレメトリをブラウザ内で読み取り、ノイズを整えます。</p></article>
+            <article><span>01</span><h3>ファイルを選ぶ</h3><p>GoProで撮った元のMP4、またはGPS機器やスマホのGPXを選択します。</p></article>
+            <article><span>02</span><h3>動画とログを合わせる</h3><p>別のGPXを使う場合は、動画に合うようGPXの開始位置を調整します。</p></article>
             <article><span>03</span><h3>見る・書き出す</h3><p>速度とルートを動画に同期。CSVとGPXでほかのアプリにも渡せます。</p></article>
           </div>
         </section>
@@ -141,13 +160,21 @@
 
       <dialog id="exportDialog" class="export-dialog">
         <div class="dialog-head">
-          <div><p class="eyebrow">VIDEO EXPORT</p><h2>速度メーターを焼き込む</h2></div>
+          <div><h2>動画を書き出す</h2></div>
           <button id="closeExportButton" type="button" aria-label="閉じる">×</button>
         </div>
-        <p class="dialog-copy">元動画とGPSを同期し、速度インジケーターを映像に直接描画します。動画はPC内だけで処理されます。</p>
+        <p class="dialog-copy">動画に重ねたい項目を選んでください。</p>
         <div class="export-preview">
-          <div class="preview-frame"><div class="preview-gauge"><strong>32</strong><span>km/h</span></div></div>
-          <label>表示スタイル
+          <div class="preview-frame"><canvas id="overlayPreview" aria-label="書き出しプレビュー"></canvas></div>
+          <fieldset class="overlay-options" id="overlayOptions">
+            <legend>動画に重ねる項目</legend>
+            <label><input type="checkbox" role="switch" name="speed" checked /> 速度</label>
+            <label><input type="checkbox" role="switch" name="route" /> ミニルート</label>
+            <label><input type="checkbox" role="switch" name="altitude" /> 標高</label>
+            <label><input type="checkbox" role="switch" name="distance" /> 距離</label>
+            <label><input type="checkbox" role="switch" name="elapsed" /> 経過時間</label>
+          </fieldset>
+          <label>速度メーターの表示
             <select id="overlayStyle">
               <option value="gauge">ラウンドゲージ</option>
               <option value="compact">コンパクト表示</option>

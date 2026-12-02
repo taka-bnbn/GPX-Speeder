@@ -47,7 +47,9 @@ main { overflow: clip; }
 .hero.compact { grid-template-columns: 1fr; }
 .hero.compact .upload-card { max-width: 720px; width: 100%; min-height: 0; margin: auto; padding: 24px; display: flex; align-items: center; gap: 18px; }
 .hero.compact .upload-card .upload-icon, .hero.compact .upload-card p, .hero.compact .upload-card h2, .hero.compact .text-button { display: none; }
-.hero.compact .upload-card::before { content: '別のGoPro動画を解析'; font: 600 1.05rem 'Space Grotesk'; margin-right: auto; }
+.hero.compact .upload-card::before { content: 'ファイルを開く'; font: 600 1.05rem 'Space Grotesk'; }
+.file-actions { display: flex; align-items: stretch; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.file-actions .primary-button { min-width: 0; }
 .eyebrow { margin: 0 0 16px; color: var(--green); font: 700 .75rem 'Space Grotesk'; letter-spacing: .16em; }
 h1 { margin: 0; font: 600 clamp(3rem, 6vw, 5.7rem)/.98 'Space Grotesk', sans-serif; letter-spacing: -.055em; }
 h1 em { color: var(--green); font-style: normal; }
@@ -62,7 +64,9 @@ h1 em { color: var(--green); font-style: normal; }
 .upload-icon svg { width: 34px; stroke: var(--green); fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .upload-card h2 { margin: 0 0 10px; font: 600 1.5rem 'Space Grotesk'; }
 .upload-card p { margin: 0 0 22px; color: var(--muted); }
-#fileInput { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#fileInput, #gpxInput { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.file-actions:has(#fileInput:focus-visible) label[for="fileInput"],
+.file-actions:has(#gpxInput:focus-visible) label[for="gpxInput"] { outline: 3px solid rgba(46,232,166,.45); outline-offset: 3px; }
 .primary-button, .secondary-button, .export-button, .render-button { position: relative; z-index: 2; border: 0; border-radius: 10px; cursor: pointer; transition: transform .15s, background .15s, border .15s; }
 .primary-button { min-width: 200px; padding: 14px 24px; color: #042118; background: var(--green); font-weight: 700; box-shadow: 0 10px 30px rgba(46,232,166,.18); }
 .primary-button:hover { background: #50f0b5; transform: translateY(-2px); }
@@ -100,6 +104,14 @@ h1 em { color: var(--green); font-style: normal; }
 .metric.accent { border-color: rgba(46,232,166,.3); background: linear-gradient(145deg, rgba(27,66,65,.92), var(--panel)); }
 .metric.accent strong { color: var(--green); }
 .visual-grid { display: grid; grid-template-columns: 1.08fr .92fr; gap: 12px; margin-bottom: 12px; }
+.visual-grid.route-only { grid-template-columns: 1fr; }
+.gpx-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 12px; padding: 16px 20px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
+.gpx-controls strong { overflow-wrap: anywhere; }
+.gpx-controls p { margin: 6px 0 0; color: var(--muted); }
+.gpx-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.gpx-actions label { display: grid; gap: 6px; font-size: .9rem; }
+.gpx-actions small { color: var(--muted); }
+.gpx-actions input { width: 9rem; padding: 8px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .panel { border: 1px solid var(--line); background: var(--panel); border-radius: 14px; overflow: hidden; }
 .panel-heading { height: 58px; padding: 0 20px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
 .panel-heading h3 { margin: 0; font: 600 .95rem 'Space Grotesk'; }
@@ -145,6 +157,18 @@ footer { max-width: 1400px; min-height: 90px; margin: auto; padding: 0 36px; dis
 .export-preview label { color: #91a4b8; font-size: .78rem; }.export-preview select { width: 100%; margin-top: 7px; padding: 11px 34px 11px 12px; color: #e7eef5; border: 1px solid var(--line); border-radius: 9px; background: #13253a; appearance: none; background-image: linear-gradient(45deg, transparent 50%, #8da2b8 50%), linear-gradient(135deg, #8da2b8 50%, transparent 50%); background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%; background-size: 5px 5px; background-repeat: no-repeat; }
 .export-progress { margin: 0 28px 22px; padding: 18px; border: 1px solid var(--line); border-radius: 11px; background: #101f31; }.export-progress > div:first-child { display: flex; justify-content: space-between; gap: 14px; color: #a8b8c8; font-size: .82rem; }.export-progress strong { color: var(--green); }.export-progress .progress-track { margin: 13px 0 10px; }.export-progress small { color: #75899d; line-height: 1.5; }
 .dialog-actions { padding: 18px 28px 26px; display: flex; justify-content: flex-end; gap: 10px; border-top: 1px solid var(--line); }
+.export-preview .preview-frame { grid-row: span 3; align-self: stretch; display: grid; place-items: center; background: #03080d; }
+.export-preview .preview-frame::after { content: none; }
+.preview-frame canvas { max-width: 100%; max-height: 320px; object-fit: contain; }
+.overlay-options { border: 0; padding: 0; margin: 0; display: grid; gap: 6px; }
+.overlay-options legend { margin-bottom: 8px; font-size: .9rem; }
+.overlay-options label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: .9rem; color: var(--ink); cursor: pointer; }
+.overlay-options label:has(input:disabled) { opacity: .55; cursor: default; }
+.overlay-options input { appearance: none; margin: 0; flex: 0 0 auto; width: 34px; height: 20px; border-radius: 999px; background: #394c5d; cursor: inherit; }
+.overlay-options input::before { display: block; content: ""; width: 14px; height: 14px; margin: 3px; border-radius: 100%; background: #eff4f8; }
+.overlay-options input:checked { background: var(--green); }
+.overlay-options input:checked::before { transform: translateX(14px); background: #08251c; }
+@media (max-width: 640px) { .export-preview .preview-frame { grid-row: auto; } }
 
 @media (max-width: 900px) {
   .hero { grid-template-columns: 1fr; gap: 48px; padding-top: 65px; }

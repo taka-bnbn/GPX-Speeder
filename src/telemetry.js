@@ -7,7 +7,7 @@ export function haversine(a, b) {
   const dLat = (b.lat - a.lat) * rad;
   const dLon = (b.lon - a.lon) * rad;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h));
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(Math.min(1, h)));
 }
 
 export function normalizeTelemetry(telemetry) {
@@ -53,13 +53,21 @@ export function enrichPoints(points) {
 
 export function summarize(points) {
   if (!points.length) return null;
-  const speeds = points.map(p => p.speed).filter(Number.isFinite);
+  let maxSpeed = null;
+  let totalSpeed = 0;
+  let speedCount = 0;
+  for (const point of points) {
+    if (!Number.isFinite(point.speed)) continue;
+    maxSpeed = Math.max(maxSpeed ?? 0, point.speed);
+    totalSpeed += point.speed;
+    speedCount++;
+  }
   return {
     distance: points.at(-1).distance,
     elevationGain: points.at(-1).elevationGain,
     durationMs: points.at(-1).cts - points[0].cts,
-    maxSpeed: Math.max(0, ...speeds),
-    averageSpeed: speeds.length ? speeds.reduce((a, b) => a + b, 0) / speeds.length : 0,
+    maxSpeed,
+    averageSpeed: speedCount ? totalSpeed / speedCount : null,
   };
 }
 
@@ -87,17 +95,28 @@ export function formatTime(ms, withHours = false) {
 
 export function toCsv(points) {
   const rows = ['time_ms,latitude,longitude,altitude_m,speed_kmh,distance_km'];
-  for (const p of points) rows.push([Math.round(p.cts), p.lat.toFixed(7), p.lon.toFixed(7), p.alt.toFixed(2), (p.speed * 3.6).toFixed(2), (p.distance / 1000).toFixed(4)].join(','));
+  for (const p of points) {
+    rows.push([
+      p.cts == null ? '' : Math.round(p.cts), p.lat.toFixed(7), p.lon.toFixed(7), p.alt?.toFixed(2) ?? '',
+      p.speed == null ? '' : (p.speed * 3.6).toFixed(2), (p.distance / 1000).toFixed(4),
+    ].join(','));
+  }
   return rows.join('\r\n');
 }
 
 export function toGpx(points, name = 'GoPro Route') {
   const safeName = name.replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' })[c]);
-  const rows = points.map(p => {
-    const time = p.date ? `<time>${new Date(p.date).toISOString()}</time>` : '';
-    return `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><ele>${p.alt.toFixed(2)}</ele>${time}<extensions><speed>${p.speed.toFixed(3)}</speed></extensions></trkpt>`;
-  });
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GPX Speeder" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>${safeName}</name><trkseg>\n${rows.join('\n')}\n  </trkseg></trk>\n</gpx>`;
+  const segments = [];
+  for (const [index, p] of points.entries()) {
+    if (index === 0 || p.segment !== points[index - 1].segment) segments.push([]);
+    const date = p.date ? new Date(p.date) : null;
+    const time = date && Number.isFinite(date.getTime()) ? `<time>${date.toISOString()}</time>` : '';
+    const elevation = p.alt == null ? '' : `<ele>${p.alt.toFixed(2)}</ele>`;
+    const speed = p.speed == null ? '' : `<extensions><gpxs:speed>${p.speed.toFixed(3)}</gpxs:speed></extensions>`;
+    segments.at(-1).push(`      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}">${elevation}${time}${speed}</trkpt>`);
+  }
+  const track = segments.map(rows => `    <trkseg>\n${rows.join('\n')}\n    </trkseg>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GPX Speeder" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxs="https://github.com/taka-bnbn/GPX-Speeder">\n  <trk><name>${safeName}</name>\n${track}\n  </trk>\n</gpx>`;
 }
 
 export function demoPoints() {
