@@ -33,6 +33,8 @@ GPXを映像と合わせるには、MP4とGPXを選択し、動画を見なが�
 Node.js 22.12以降を推奨します。
 
 ```bash
+git clone https://github.com/taka-bnbn/GPX-Speeder.git
+cd GPX-Speeder
 npm ci
 npm run dev
 ```

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 /*! Mediabunny 1.66.5 is available under MPL-2.0. Source: https://www.npmjs.com/package/mediabunny/v/1.66.5 */
-import { BlobSource, BufferTarget, Conversion, Input, MP4, Mp4OutputFormat, Output, QTFF, WebMOutputFormat } from 'mediabunny';
+import { BlobSource, BufferTarget, Conversion, Input, MP4, Mp4OutputFormat, Output, QTFF, QUALITY_HIGH, WebMOutputFormat } from 'mediabunny';
 
 export async function writeFastVideo(file, { format, dimensions, paint, progress, signal }) {
   const input = new Input({ source: new BlobSource(file), formats: [MP4, QTFF] });
@@ -24,7 +24,7 @@ export async function writeFastVideo(file, { format, dimensions, paint, progress
       video: {
         codec: format.codec,
         width, height, fit: 'fill', frameRate: 30,
-        quality: 12_000_000,
+        quality: QUALITY_HIGH,
         process(sample) {
           sample.draw(ctx, 0, 0, width, height);
           paint(ctx, width, height, sample.timestamp * 1000);
