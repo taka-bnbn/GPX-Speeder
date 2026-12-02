@@ -97,7 +97,7 @@ export function toGpx(points, name = 'GoPro Route') {
     const time = p.date ? `<time>${new Date(p.date).toISOString()}</time>` : '';
     return `      <trkpt lat="${p.lat.toFixed(7)}" lon="${p.lon.toFixed(7)}"><ele>${p.alt.toFixed(2)}</ele>${time}<extensions><speed>${p.speed.toFixed(3)}</speed></extensions></trkpt>`;
   });
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GoPro Route Lab" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>${safeName}</name><trkseg>\n${rows.join('\n')}\n  </trkseg></trk>\n</gpx>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="GPX Speeder" xmlns="http://www.topografix.com/GPX/1/1">\n  <trk><name>${safeName}</name><trkseg>\n${rows.join('\n')}\n  </trkseg></trk>\n</gpx>`;
 }
 
 export function demoPoints() {

@@ -1,6 +1,8 @@
-# GoPro Route Lab
+# GPX Speeder
 
 GoProのMP4に記録されたGPMF GPSテレメトリを、ブラウザ内だけで解析するWebアプリです。速度・距離・標高・地図ルートを動画と同期して表示し、CSV / GPXと速度メーター付き動画を書き出せます。
+
+**GPX Speeder** は、GPSデータを難しく見せず、撮った映像をすぐ「走行記録」に変えるための名前です。
 
 > このプロジェクトはGoPro, Inc.による公式製品ではありません。GoProはGoPro, Inc.の商標です。
 
@@ -46,4 +48,4 @@ GoProのGPMF `gpmd` トラック内にあるGPS5またはGPS9を読み取りま�
 
 ## License
 
-[MIT](./LICENSE)
+[BSD 3-Clause](./LICENSE)
