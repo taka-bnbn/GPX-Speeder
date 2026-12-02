@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#07111f" />
+    <meta
+      name="description"
+      content="GoPro動画のGPSテレメトリから速度、距離、標高、ルートをブラウザ内で可視化します。"
+    />
+    <title>GoPro Route Lab</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="GoPro Route Lab ホーム">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span>ROUTE LAB</span>
+        </a>
+        <div class="privacy-chip"><span></span> ファイルはPCの外に出ません</div>
+      </header>
+
+      <main>
+        <section class="hero" id="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">GOPRO GPS TELEMETRY</p>
+            <h1>走った記録を、<br /><em>景色とデータ</em>で見る。</h1>
+            <p class="lead">
+              GoProのMP4を選ぶだけ。速度、距離、標高とルートを、動画の時間軸にぴったり重ねます。
+            </p>
+            <div class="compatibility">
+              <span>Windows 11</span><span>Edge</span><span>Chrome</span><span>macOS</span>
+            </div>
+          </div>
+
+          <div class="upload-card" id="dropZone">
+            <div class="upload-icon" aria-hidden="true">
+              <svg viewBox="0 0 48 48"><path d="M24 33V13m0 0-8 8m8-8 8 8M12 31v5a3 3 0 0 0 3 3h18a3 3 0 0 0 3-3v-5"/></svg>
+            </div>
+            <h2>GoPro動画をここへ</h2>
+            <p>MP4をドロップ、またはファイルを選択</p>
+            <label class="primary-button" for="fileInput">動画を選択</label>
+            <input id="fileInput" type="file" accept="video/mp4,.mp4" />
+            <button class="text-button" id="demoButton" type="button">まずはデモデータを見る</button>
+            <p class="file-note">大きな動画もアップロードせず、ブラウザ内で解析します</p>
+          </div>
+        </section>
+
+        <section class="progress-panel hidden" id="progressPanel" aria-live="polite">
+          <div class="progress-head">
+            <div>
+              <p class="eyebrow">ANALYZING</p>
+              <h2 id="progressTitle">GPSデータを探しています</h2>
+            </div>
+            <span id="progressPercent">0%</span>
+          </div>
+          <div class="progress-track"><i id="progressBar"></i></div>
+          <p id="progressDetail">MP4のメタデータを読み取り中…</p>
+        </section>
+
+        <section class="error-panel hidden" id="errorPanel" aria-live="assertive">
+          <div class="error-icon">!</div>
+          <div>
+            <p class="eyebrow">GPS DATA NOT FOUND</p>
+            <h2 id="errorTitle">この動画にはGPSトラックがありません</h2>
+            <p id="errorMessage"></p>
+            <ul id="errorHints"></ul>
+            <button class="secondary-button" id="retryButton" type="button">別の動画を選ぶ</button>
+          </div>
+        </section>
+
+        <section class="dashboard hidden" id="dashboard">
+          <div class="dashboard-head">
+            <div>
+              <p class="eyebrow" id="sourceLabel">ACTIVITY SUMMARY</p>
+              <h2 id="activityName">アクティビティ</h2>
+              <p id="activityMeta">—</p>
+            </div>
+            <div class="actions">
+              <button class="secondary-button" id="newVideoButton" type="button">別の動画</button>
+              <button class="render-button" id="renderButton" type="button">速度付き動画を出力</button>
+              <button class="export-button" id="csvButton" type="button">CSV</button>
+              <button class="export-button" id="gpxButton" type="button">GPX</button>
+            </div>
+          </div>
+
+          <div class="metric-grid">
+            <article class="metric accent"><span>現在速度</span><strong id="currentSpeed">0.0</strong><small>km/h</small></article>
+            <article class="metric"><span>最高速度</span><strong id="maxSpeed">—</strong><small>km/h</small></article>
+            <article class="metric"><span>距離</span><strong id="distance">—</strong><small>km</small></article>
+            <article class="metric"><span>経過時間</span><strong id="duration">—</strong><small>h:mm:ss</small></article>
+            <article class="metric"><span>獲得標高</span><strong id="elevationGain">—</strong><small>m</small></article>
+          </div>
+
+          <div class="visual-grid">
+            <article class="panel video-panel">
+              <div class="panel-heading"><h3>映像</h3><span id="videoStatus">再生位置とデータが連動</span></div>
+              <div class="video-shell">
+                <video id="video" controls playsinline preload="metadata"></video>
+                <div class="demo-video hidden" id="demoVideo">
+                  <div class="demo-orbit"></div><span>DEMO<br/>RIDE</span>
+                </div>
+                <div class="speed-hud"><b id="hudSpeed">0</b><span>km/h</span></div>
+              </div>
+            </article>
+
+            <article class="panel map-panel">
+              <div class="panel-heading"><h3>ルート</h3><span id="coordLabel">—</span></div>
+              <div id="map" aria-label="GPSルート地図"></div>
+            </article>
+          </div>
+
+          <article class="panel chart-panel">
+            <div class="panel-heading">
+              <h3>速度プロファイル</h3>
+              <div class="legend"><span class="legend-speed">速度</span><span class="legend-alt">標高</span></div>
+            </div>
+            <div class="chart-wrap" id="chartWrap">
+              <svg id="chart" viewBox="0 0 1000 260" preserveAspectRatio="none" role="img" aria-label="時間ごとの速度と標高"></svg>
+              <div class="chart-cursor" id="chartCursor"><i></i><span id="cursorTime">0:00</span></div>
+            </div>
+            <div class="chart-axis"><span>0:00</span><span id="axisMid">—</span><span id="axisEnd">—</span></div>
+          </article>
+
+          <div class="data-note">
+            <span class="pulse-dot"></span>
+            <p id="qualityNote">GPSサンプルを解析しました。</p>
+          </div>
+        </section>
+
+        <section class="how-it-works">
+          <p class="eyebrow">HOW IT WORKS</p>
+          <h2>3ステップで、走行を振り返る。</h2>
+          <div class="steps">
+            <article><span>01</span><h3>動画を選ぶ</h3><p>GoProで撮った元のMP4を選択。分割動画は1本ずつ確認できます。</p></article>
+            <article><span>02</span><h3>自動で解析</h3><p>GPS5 / GPS9テレメトリをブラウザ内で読み取り、ノイズを整えます。</p></article>
+            <article><span>03</span><h3>見る・書き出す</h3><p>速度とルートを動画に同期。CSVとGPXでほかのアプリにも渡せます。</p></article>
+          </div>
+        </section>
+      </main>
+
+      <dialog id="exportDialog" class="export-dialog">
+        <div class="dialog-head">
+          <div><p class="eyebrow">VIDEO EXPORT</p><h2>速度メーターを焼き込む</h2></div>
+          <button id="closeExportButton" type="button" aria-label="閉じる">×</button>
+        </div>
+        <p class="dialog-copy">元動画とGPSを同期し、速度インジケーターを映像に直接描画します。動画はPC内だけで処理されます。</p>
+        <div class="export-preview">
+          <div class="preview-frame"><div class="preview-gauge"><strong>32</strong><span>km/h</span></div></div>
+          <label>表示スタイル
+            <select id="overlayStyle">
+              <option value="gauge">ラウンドゲージ</option>
+              <option value="compact">コンパクト表示</option>
+            </select>
+          </label>
+          <label>動画形式
+            <select id="exportFormat"></select>
+          </label>
+        </div>
+        <div class="export-progress hidden" id="exportProgress">
+          <div><span id="exportStatus">準備中…</span><strong id="exportPercent">0%</strong></div>
+          <div class="progress-track"><i id="exportProgressBar"></i></div>
+          <small>実時間で再生しながら書き出します。この画面を開いたままお待ちください。</small>
+        </div>
+        <div class="dialog-actions">
+          <button class="secondary-button" id="cancelExportButton" type="button">キャンセル</button>
+          <button class="render-button" id="startExportButton" type="button">書き出しを開始</button>
+        </div>
+      </dialog>
+
+      <footer><span>GoPro Route Lab</span><p>すべての処理はこのブラウザ内で行われます。</p></footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
