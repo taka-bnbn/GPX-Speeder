@@ -8,6 +8,8 @@ import { demoPoints, formatTime, nearestPoint, summarize, toCsv, toGpx } from '.
 import { hasSpeedOverlap, parseGpx, pointAtVideoTime } from './gpx.js';
 import { drawTelemetryOverlays, makeRouteOverlay, overlayThemes } from './overlays.js';
 import { accelerationAtTime, analyzeGoPro } from './gopro.js';
+import { demoAccelerationTrack, graphPeaks, meterSample, projectAcceleration } from './acceleration.js';
+import { drawGBall, drawGHistory, sensorColors } from './g-visuals.js';
 
 const $ = id => document.getElementById(id);
 const ui = Object.fromEntries([
@@ -19,13 +21,16 @@ const ui = Object.fromEntries([
   'cancelExportButton','startExportButton','gpxInput','attachGpxButton','gpxControls','gpxFileName','gpxStatus',
   'offsetLabel','gpxOffset','removeGpxButton','visualGrid','videoPanel','chartPanel','overlayPreview','overlayOptions',
   'heroArt','galleryOptions','themeChoices','overlayStyleLabel','previewScrub','previewTime','previewTimeLabel','exportControls',
-  'sensorStrip','currentAcceleration','metricGrid','speedHud','mapPanel','accelerationNote','siteStyle','exportMethod',
-  'designPreview','designPreviewName','designTheme','designBackground','designRatio','designOptions','designStyle','designStyleLabel'
+  'sensorPanel','currentAcceleration','currentPlanarG','sensorMeter','sensorGraph','sensorReference','setSensorReference',
+  'metricGrid','speedHud','mapPanel','accelerationNote','accelerationStyle','accelerationStyleLabel','siteStyle','exportMethod',
+  'designPreview','designPreviewName','designBackground','designRatio','designOptions','designStyle','designStyleLabel',
+  'designAccelerationStyle','designAccelerationLabel',
 ].map(id => [id, $(id)]));
 const overlayInputs = Array.from(ui.overlayOptions.querySelectorAll('input'));
 const samplePoints = demoPoints();
 const sampleRoute = makeRouteOverlay(samplePoints);
 const samplePoint = { ...samplePoints[86], speed: 17.3 };
+const sampleAcceleration = demoAccelerationTrack(samplePoint.cts);
 const sampleSizes = { wide: [960, 540], gopro: [960, 720], portrait: [540, 960] };
 
 let points = [];
@@ -45,6 +50,9 @@ let exportJob = null;
 let overlayRoute = null;
 let overlayTheme = 'minimal';
 let acceleration = [];
+let planarAcceleration = null;
+let sensorGraphFrame = null;
+let sensorFrame = null;
 let videoAnalysis = null;
 
 const markerIcon = L.divIcon({ className: 'route-marker', html: '<span></span>', iconSize: [22, 22], iconAnchor: [11, 11] });
@@ -157,8 +165,7 @@ function renderGpx() {
   if (job && !job.data) {
     job.promise.then(data => {
       if (videoAnalysis !== job || !gpx || currentFile !== file) return;
-      acceleration = data.acceleration;
-      updateSensorStrip();
+      setAcceleration(data.acceleration);
       if (ui.exportDialog.open && !exportJob) {
         setOverlayAvailability();
         refreshOverlayPreview();
@@ -171,7 +178,6 @@ function renderActivity(nextPoints, { name, demo = false, file = null, fromGpx =
   clearInterval(animationTimer);
   points = nextPoints;
   timeline = fromGpx ? gpx.timeline : points;
-  acceleration = sensor;
   stats = summarize(points);
   const timed = timeline.length >= 2 && timeline.at(-1).cts > timeline[0].cts;
   const durationMs = timed ? timeline.at(-1).cts - timeline[0].cts : 0;
@@ -212,7 +218,7 @@ function renderActivity(nextPoints, { name, demo = false, file = null, fromGpx =
   if (points.length) drawMap();
   if (timed) drawChart();
   updateSyncStatus();
-  updateSensorStrip();
+  setAcceleration(sensor);
   if (file) updateVideoPosition();
   else updatePlayback(timeline[0] ?? points[0], timeline[0]?.cts);
   ui.dashboard.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -311,17 +317,64 @@ function pointForVideoTime(cts) {
 function updateVideoPosition() {
   if (!loadedFile || ui.dashboard.classList.contains('hidden')) return;
   updatePlayback(currentVideoPoint(), ui.video.currentTime * 1000 - offsetMs);
-  updateCurrentAcceleration();
+  if (sensorFrame == null) updateCurrentAcceleration();
 }
 
-function updateSensorStrip() {
-  ui.sensorStrip.classList.toggle('hidden', !acceleration.length);
-  updateCurrentAcceleration();
+function setAcceleration(samples) {
+  if (samples !== acceleration) {
+    acceleration = samples;
+    setPlanarReference();
+  }
+  ui.sensorPanel.classList.toggle('hidden', !acceleration.length);
+  if (acceleration.length) {
+    updateCurrentAcceleration();
+    followAcceleration();
+  }
+}
+
+function setPlanarReference(time) {
+  const track = projectAcceleration(acceleration, time);
+  if (track || time == null) planarAcceleration = track;
+  if (track || time == null) buildSensorOverview();
+  const reference = planarAcceleration ? `基準 ${formatTime(planarAcceleration.reference)}` : '平面Gの基準を設定してください。';
+  ui.sensorReference.textContent = time != null && !track ? `この位置では基準を設定できません。${reference}` : reference;
+  ui.accelerationStyle.querySelectorAll('option').forEach(option => { option.disabled = option.value !== 'number' && !planarAcceleration; });
+  ui.accelerationStyle.value = planarAcceleration ? ui.designAccelerationStyle.value : 'number';
+}
+
+function buildSensorOverview() {
+  const duration = Number.isFinite(ui.video.duration) ? ui.video.duration * 1000 : 0;
+  const to = Math.max(1, duration, planarAcceleration?.samples.at(-1)?.cts ?? 0);
+  sensorGraphFrame = planarAcceleration ? {
+    from: 0, to, max: planarAcceleration.max, points: graphPeaks(planarAcceleration.samples, 0, to),
+  } : null;
 }
 
 function updateCurrentAcceleration() {
-  const g = accelerationAtTime(acceleration, ui.video.currentTime * 1000);
+  if (!acceleration.length) return;
+  const time = ui.video.currentTime * 1000;
+  const g = accelerationAtTime(acceleration, time);
+  const reading = meterSample(planarAcceleration, time, 'meter');
   ui.currentAcceleration.textContent = g == null ? '—' : g.toFixed(2);
+  ui.currentPlanarG.textContent = reading.current ? `${reading.current.planar.toFixed(2)} G` : '—';
+  const meter = ui.sensorMeter;
+  const meterCtx = meter.getContext('2d');
+  meterCtx.clearRect(0, 0, meter.width, meter.height);
+  drawGBall(meterCtx, meter.width, meter.height, reading, sensorColors);
+  const graph = ui.sensorGraph;
+  const graphCtx = graph.getContext('2d');
+  graphCtx.clearRect(0, 0, graph.width, graph.height);
+  const frame = sensorGraphFrame ?? { points: [], from: 0, to: 0, max: 1 };
+  drawGHistory(graphCtx, graph.width, graph.height, { ...frame, time }, sensorColors);
+}
+
+function followAcceleration() {
+  if (sensorFrame != null || !acceleration.length || ui.video.paused || !ui.video.requestVideoFrameCallback) return;
+  sensorFrame = ui.video.requestVideoFrameCallback(() => {
+    sensorFrame = null;
+    if (!exportJob) updateCurrentAcceleration();
+    followAcceleration();
+  });
 }
 
 function seekToPoint(point) {
@@ -379,24 +432,14 @@ function availableFormats() {
 
 function buildThemeChoices() {
   for (const [key, theme] of Object.entries(overlayThemes)) {
-    const option = document.createElement('option');
-    option.value = key;
-    option.textContent = theme.name;
-    ui.designTheme.append(option);
-
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'gallery-option';
     button.dataset.theme = key;
-    const canvas = document.createElement('canvas');
-    canvas.width = 640;
-    canvas.height = 360;
-    canvas.setAttribute('aria-hidden', 'true');
-    const title = document.createElement('strong');
-    title.textContent = theme.name;
-    const description = document.createElement('small');
-    description.textContent = theme.description;
-    button.append(canvas, title, description);
+    button.style.setProperty('--swatch', theme.accent);
+    const color = document.createElement('i');
+    color.setAttribute('aria-hidden', 'true');
+    button.append(color, theme.name);
     button.addEventListener('click', () => selectTheme(key));
     ui.galleryOptions.append(button);
 
@@ -413,13 +456,11 @@ function buildThemeChoices() {
     ui.themeChoices.append(card);
     input.addEventListener('change', () => selectTheme(key));
   }
-  ui.designTheme.addEventListener('change', () => selectTheme(ui.designTheme.value));
   selectTheme(overlayTheme);
 }
 
 function selectTheme(key) {
   overlayTheme = key;
-  ui.designTheme.value = key;
   for (const button of ui.galleryOptions.children) {
     button.setAttribute('aria-pressed', String(button.dataset.theme === key));
   }
@@ -459,26 +500,15 @@ function drawDesignPreview() {
   const ctx = canvas.getContext('2d');
   drawSampleBackground(ctx, width, height, ui.designBackground.value);
   const options = checkedOverlays();
+  const accelerationStyle = ui.designAccelerationStyle.value;
   drawTelemetryOverlays(ctx, width, height, samplePoint, samplePoint.cts, {
-    options, theme: overlayTheme, style: ui.overlayStyle.value, speedScale: 120,
-  }, sampleRoute, 1.24);
+    options, theme: overlayTheme, style: ui.overlayStyle.value, speedScale: 120, accelerationStyle,
+  }, sampleRoute, meterSample(sampleAcceleration, samplePoint.cts, accelerationStyle));
   const theme = overlayThemes[overlayTheme];
   ui.designPreviewName.textContent = theme.name;
   canvas.setAttribute('aria-label', `${theme.name}のオーバーレイのサンプル`);
   ui.designStyleLabel.classList.toggle('hidden', overlayTheme !== 'classic' || !options.speed);
-}
-
-function drawGallery() {
-  const background = ui.siteStyle.value === 'blocks' ? 'blocks' : 'dark';
-  for (const button of ui.galleryOptions.children) {
-    const canvas = button.querySelector('canvas');
-    const { width, height } = canvas;
-    const ctx = canvas.getContext('2d');
-    drawSampleBackground(ctx, width, height, background);
-    drawTelemetryOverlays(ctx, width, height, samplePoint, 0, {
-      options: { speed: true }, theme: button.dataset.theme, style: 'gauge', speedScale: 120, zoom: 2.3,
-    });
-  }
+  ui.designAccelerationLabel.classList.toggle('hidden', !options.acceleration);
 }
 
 function checkedOverlays(onlyAvailable = false) {
@@ -511,6 +541,16 @@ function buildDesignControls() {
   ui.overlayStyle.addEventListener('change', () => {
     ui.designStyle.value = ui.overlayStyle.value;
     drawDesignPreview();
+  });
+  ui.designAccelerationStyle.replaceChildren(...Array.from(ui.accelerationStyle.options, option => option.cloneNode(true)));
+  ui.designAccelerationStyle.addEventListener('change', () => {
+    ui.accelerationStyle.value = ui.designAccelerationStyle.value;
+    drawDesignPreview();
+  });
+  ui.accelerationStyle.addEventListener('change', () => {
+    ui.designAccelerationStyle.value = ui.accelerationStyle.value;
+    drawDesignPreview();
+    refreshOverlayPreview();
   });
   ui.designRatio.addEventListener('change', drawDesignPreview);
   ui.designBackground.addEventListener('change', drawDesignPreview);
@@ -560,13 +600,16 @@ function overlaySettings() {
     options: checkedOverlays(true),
     theme: overlayTheme,
     style: ui.overlayStyle.value,
+    accelerationStyle: planarAcceleration ? ui.accelerationStyle.value : 'number',
     speedScale: Math.max(60, Math.ceil((stats?.maxSpeed ?? 0) * 3.6 / 20) * 20),
   };
 }
 
 function paintOverlay(ctx, width, height, settings, time) {
-  drawTelemetryOverlays(ctx, width, height, pointForVideoTime(time), time, settings, overlayRoute,
-    accelerationAtTime(acceleration, time));
+  const style = settings.accelerationStyle;
+  const reading = !settings.options.acceleration ? null : style === 'number'
+    ? { current: { g: accelerationAtTime(acceleration, time) } } : meterSample(planarAcceleration, time, style);
+  drawTelemetryOverlays(ctx, width, height, pointForVideoTime(time), time, settings, overlayRoute, reading);
 }
 
 function drawOverlayFrame(ctx, width, height, settings, time) {
@@ -578,7 +621,9 @@ function refreshOverlayPreview() {
   if (exportJob) return;
   const settings = overlaySettings();
   ui.overlayStyleLabel.classList.toggle('hidden', settings.theme !== 'classic' || !settings.options.speed);
+  ui.accelerationStyleLabel.classList.toggle('hidden', !settings.options.acceleration);
   ui.accelerationNote.classList.toggle('hidden', !settings.options.acceleration);
+  ui.accelerationNote.textContent = settings.accelerationStyle === 'number' ? '合成Gは重力を含みます。' : '加速度パネルのゼロ合わせを使います。';
   ui.startExportButton.disabled = !ui.exportFormat.value || !Object.values(settings.options).some(Boolean);
   if (ui.video.readyState < 2) return;
   const preview = ui.overlayPreview;
@@ -799,6 +844,11 @@ ui.renderButton.addEventListener('click', () => {
 ui.overlayOptions.addEventListener('change', refreshOverlayPreview);
 ui.overlayStyle.addEventListener('change', refreshOverlayPreview);
 ui.exportFormat.addEventListener('change', refreshOverlayPreview);
+ui.setSensorReference.addEventListener('click', () => {
+  ui.video.pause();
+  setPlanarReference(ui.video.currentTime * 1000);
+  updateCurrentAcceleration();
+});
 ui.closeExportButton.addEventListener('click', () => { if (!exportJob) ui.exportDialog.close(); });
 ui.startExportButton.addEventListener('click', exportVideo);
 ui.cancelExportButton.addEventListener('click', () => { if (exportJob) exportJob.cancel(); else ui.exportDialog.close(); });
@@ -809,12 +859,24 @@ ui.exportDialog.addEventListener('cancel', event => {
   }
 });
 ui.video.addEventListener('timeupdate', updateVideoPosition);
+ui.video.addEventListener('play', followAcceleration);
+ui.video.addEventListener('pause', () => {
+  if (sensorFrame == null) return;
+  ui.video.cancelVideoFrameCallback(sensorFrame);
+  sensorFrame = null;
+  updateCurrentAcceleration();
+});
 ui.video.addEventListener('seeked', updateVideoPosition);
 ui.video.addEventListener('seeked', () => { if (ui.exportDialog.open) refreshOverlayPreview(); });
 ui.previewTime.addEventListener('input', () => {
   if (!exportJob) ui.video.currentTime = ui.previewTime.valueAsNumber;
 });
 ui.video.addEventListener('loadeddata', updateSyncStatus);
+ui.video.addEventListener('loadedmetadata', () => {
+  if (!acceleration.length) return;
+  buildSensorOverview();
+  updateCurrentAcceleration();
+});
 ui.video.addEventListener('error', updateSyncStatus);
 ui.chartWrap.addEventListener('pointerdown', event => {
   if (!timeline.length) return;
@@ -834,12 +896,7 @@ ui.gpxButton.addEventListener('click', () => download(toGpx(points, ui.activityN
 window.addEventListener('beforeunload', () => { if (videoUrl) URL.revokeObjectURL(videoUrl); });
 buildDesignControls();
 buildThemeChoices();
-drawGallery();
-ui.heroArt.addEventListener('load', () => {
-  drawGallery();
-  drawDesignPreview();
-});
+ui.heroArt.addEventListener('load', drawDesignPreview);
 ui.siteStyle.addEventListener('change', () => {
   document.documentElement.dataset.siteStyle = ui.siteStyle.value;
-  drawGallery();
 });

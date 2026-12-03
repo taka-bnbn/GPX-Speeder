@@ -12,7 +12,10 @@ test('ACCL combines three axes including gravity and avoids extrapolating gaps',
     { cts: 1200, value: [9.80665, 9.80665, 0] },
     { cts: 1210, value: [null, 0, 0] },
   ] } } } });
-  assert.deepEqual(acceleration, [{ cts: 5, g: 1 }, { cts: 1200, g: Math.SQRT2 }]);
+  assert.deepEqual(acceleration, [
+    { cts: 5, g: 1, vector: [0.5, -0.5, 0] },
+    { cts: 1200, g: Math.SQRT2, vector: [1, 1, 0] },
+  ]);
   assert.equal(accelerationAtTime(acceleration, 0), 1);
   assert.equal(accelerationAtTime(acceleration, 400), null);
   assert.equal(accelerationAtTime([], 0), null);

@@ -105,11 +105,6 @@
             </div>
           </section>
 
-          <div class="sensor-strip hidden" id="sensorStrip">
-            <div><b>合成加速度</b> <strong id="currentAcceleration">—</strong> G</div>
-            <p>GoProの3軸加速度（重力を含む）</p>
-          </div>
-
           <div class="metric-grid" id="metricGrid">
             <article class="metric accent"><span>現在速度</span><strong id="currentSpeed">0.0</strong><small>km/h</small></article>
             <article class="metric"><span>最高速度</span><strong id="maxSpeed">—</strong><small>km/h</small></article>
@@ -135,6 +130,25 @@
               <div id="map" aria-label="GPSルート地図"></div>
             </article>
           </div>
+
+          <article class="panel sensor-panel hidden" id="sensorPanel" aria-labelledby="sensorTitle">
+            <div class="panel-heading"><h3 id="sensorTitle">加速度</h3><span>合成 <b id="currentAcceleration">—</b> G（重力を含む）</span></div>
+            <div class="sensor-views">
+              <figure>
+                <figcaption>Gメーター <strong id="currentPlanarG">—</strong></figcaption>
+                <canvas id="sensorMeter" width="308" height="258" role="img" aria-label="基準からの平面Gと直近の軌跡"></canvas>
+              </figure>
+              <figure>
+                <figcaption>平面Gの推移</figcaption>
+                <canvas id="sensorGraph" width="780" height="258" role="img" aria-label="動画の時間に沿った平面Gのグラフ"></canvas>
+              </figure>
+            </div>
+            <div class="sensor-reference">
+              <p id="sensorReference" aria-live="polite"></p>
+              <button class="secondary-button" id="setSensorReference" type="button">現在位置でゼロ合わせ</button>
+            </div>
+            <p class="sensor-note">停止中の場面を基準にしてください。X・Yはカメラ基準の方向です。</p>
+          </article>
 
           <article class="panel chart-panel" id="chartPanel">
             <div class="panel-heading">
@@ -165,9 +179,6 @@
             </figure>
             <div class="design-controls">
               <div class="design-view-controls">
-                <label class="design-theme-control">デザイン
-                  <select id="designTheme"></select>
-                </label>
                 <label>背景
                   <select id="designBackground">
                     <option value="dark">暗い背景</option>
@@ -186,6 +197,9 @@
               <div id="designOptions"></div>
               <label id="designStyleLabel" class="hidden">速度メーターの表示
                 <select id="designStyle"></select>
+              </label>
+              <label class="hidden" id="designAccelerationLabel">加速度の表示
+                <select id="designAccelerationStyle"></select>
               </label>
             </div>
           </div>
@@ -219,9 +233,16 @@
               <label><input type="checkbox" role="switch" name="altitude" /> 標高</label>
               <label><input type="checkbox" role="switch" name="distance" /> 距離</label>
               <label><input type="checkbox" role="switch" name="elapsed" /> 経過時間</label>
-              <label title="GoProの3軸合成加速度（重力を含む）"><input type="checkbox" role="switch" name="acceleration" /> 加速度（G）</label>
+              <label><input type="checkbox" role="switch" name="acceleration" /> 加速度（G）</label>
             </fieldset>
-            <p class="acceleration-note hidden" id="accelerationNote">3軸の合成加速度です。重力を含み、静止時は約1 Gです。</p>
+            <label class="hidden" id="accelerationStyleLabel">加速度の表示
+              <select id="accelerationStyle">
+                <option value="meter">円形Gメーター</option>
+                <option value="graph">グラフ（直近5秒）</option>
+                <option value="number">合成Gの数値</option>
+              </select>
+            </label>
+            <p class="acceleration-note hidden" id="accelerationNote"></p>
             <label id="overlayStyleLabel">速度メーターの表示
               <select id="overlayStyle">
                 <option value="gauge">ラウンドゲージ</option>

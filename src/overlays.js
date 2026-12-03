@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 import { formatTime } from './telemetry.js';
+import { drawGBall, drawGHistory } from './g-visuals.js';
 
 export const overlayThemes = {
-  minimal: { name: 'シンプル', description: '白い数字だけ', accent: '#f0f4f6', paper: '#fff', muted: '#e6ebee', background: '#111820dc', radius: 5 },
-  pixel: { name: 'ピクセル', description: 'ブロック数字とライム色', accent: '#c1f85e', paper: '#f3ffe0', muted: '#d4e7bb', background: '#203e2bf2', radius: 0 },
-  classic: { name: 'クラシック', description: '円形またはコンパクト', accent: '#2ee8a6', paper: '#f5f8fb', muted: '#c0cdd5', background: '#040d14df', radius: 18 },
-  racing: { name: 'レーシング', description: 'オレンジのバーと傾斜パネル', accent: '#ffb23e', paper: '#fff6e7', muted: '#fae0b4', background: '#25201bf2', radius: 0 },
+  minimal: { name: 'シンプル', accent: '#f0f4f6', paper: '#fff', muted: '#e6ebee', background: '#111820dc', radius: 5 },
+  pixel: { name: 'ピクセル', accent: '#c1f85e', paper: '#f3ffe0', muted: '#d4e7bb', background: '#203e2bf2', radius: 0 },
+  classic: { name: 'クラシック', accent: '#2ee8a6', paper: '#f5f8fb', muted: '#c0cdd5', background: '#040d14df', radius: 18 },
+  racing: { name: 'レーシング', accent: '#ffb23e', paper: '#fff6e7', muted: '#fae0b4', background: '#25201bf2', radius: 0 },
 };
 
 export function overlayScale(width, height) {
@@ -179,12 +180,33 @@ function drawSpeed(ctx, height, point, settings) {
 export function drawTelemetryOverlays(ctx, width, height, point, time, settings, route, acceleration) {
   const { options, theme: key } = settings;
   const theme = overlayThemes[key];
-  const scale = overlayScale(width, height) * (settings.zoom ?? 1);
+  const scale = overlayScale(width, height);
   ctx.save();
   ctx.scale(scale, scale);
   const logicalWidth = width / scale, logicalHeight = height / scale;
   const right = logicalWidth - 54, bottom = logicalHeight - 54;
   if (options.speed) drawSpeed(ctx, logicalHeight, point, settings);
+  const gStyle = settings.accelerationStyle ?? 'number';
+  if (options.acceleration && gStyle !== 'number') {
+    const meter = gStyle === 'meter';
+    const panelWidth = meter ? 322 : 432;
+    const panelHeight = meter ? 312 : 210;
+    const planar = acceleration?.current?.planar;
+    ctx.save();
+    ctx.translate(54, 54);
+    drawPanel(ctx, 0, 0, panelWidth, panelHeight, key);
+    ctx.fillStyle = theme.paper;
+    ctx.font = 'bold 23px system-ui, sans-serif';
+    ctx.fillText('PLANAR G', 21, 35);
+    ctx.textAlign = 'right';
+    ctx.fillText(planar == null ? '—' : `${planar.toFixed(2)} G`, panelWidth - 21, 35);
+    ctx.translate(8, 42);
+    if (meter) drawGBall(ctx, panelWidth - 16, panelHeight - 48, acceleration, theme);
+    else drawGHistory(ctx, panelWidth - 16, panelHeight - 53, {
+      points: acceleration.history, from: time - 5000, to: time, max: acceleration.max, time, compact: true,
+    }, theme);
+    ctx.restore();
+  }
   if (options.route && route) {
     ctx.save();
     ctx.translate(right - 300, 54);
@@ -208,7 +230,8 @@ export function drawTelemetryOverlays(ctx, width, height, point, time, settings,
   if (options.altitude) fields.push(['ALT', point?.alt == null ? '—' : `${Math.round(point.alt)} m`]);
   if (options.distance) fields.push(['DIST', point?.distance == null ? '—' : `${(point.distance / 1000).toFixed(2)} km`]);
   if (options.elapsed) fields.push(['TIME', formatTime(time)]);
-  if (options.acceleration) fields.push(['ACC', acceleration == null ? '—' : `${acceleration.toFixed(2)} G`]);
+  const g = acceleration?.current?.g;
+  if (options.acceleration && gStyle === 'number') fields.push(['ACC', g == null ? '—' : `${g.toFixed(2)} G`]);
   if (fields.length) {
     ctx.translate(right - 294, bottom - fields.length * 55 - 24);
     drawPanel(ctx, 0, 0, 294, fields.length * 55 + 24, key);

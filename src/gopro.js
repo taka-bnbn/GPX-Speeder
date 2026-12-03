@@ -74,8 +74,9 @@ export function normalizeAcceleration(telemetry) {
     const { cts, value } = sample;
     if (!Number.isFinite(cts) || !Array.isArray(value) || value.length < 3 || !value.slice(0, 3).every(Number.isFinite)) continue;
     const key = Math.floor(cts / ACCELERATION_WINDOW_MS);
-    const window = windows.get(key) ?? { total: 0, count: 0, times: 0 };
+    const window = windows.get(key) ?? { total: 0, count: 0, times: 0, vector: [0, 0, 0] };
     window.total += Math.hypot(value[0], value[1], value[2]) / STANDARD_GRAVITY;
+    for (let axis = 0; axis < 3; axis++) window.vector[axis] += value[axis] / STANDARD_GRAVITY;
     window.times += cts;
     window.count++;
     windows.set(key, window);
@@ -83,6 +84,7 @@ export function normalizeAcceleration(telemetry) {
   return Array.from(windows.values(), window => ({
     cts: window.times / window.count,
     g: window.total / window.count,
+    vector: window.vector.map(axis => axis / window.count),
   })).sort((a, b) => a.cts - b.cts);
 }
 
