@@ -19,9 +19,14 @@ const ui = Object.fromEntries([
   'cancelExportButton','startExportButton','gpxInput','attachGpxButton','gpxControls','gpxFileName','gpxStatus',
   'offsetLabel','gpxOffset','removeGpxButton','visualGrid','videoPanel','chartPanel','overlayPreview','overlayOptions',
   'heroArt','galleryOptions','themeChoices','overlayStyleLabel','previewScrub','previewTime','previewTimeLabel','exportControls',
-  'sensorStrip','currentAcceleration','metricGrid','speedHud','mapPanel','accelerationNote','siteStyle','exportMethod'
+  'sensorStrip','currentAcceleration','metricGrid','speedHud','mapPanel','accelerationNote','siteStyle','exportMethod',
+  'designPreview','designPreviewName','designTheme','designBackground','designRatio','designOptions','designStyle','designStyleLabel'
 ].map(id => [id, $(id)]));
 const overlayInputs = Array.from(ui.overlayOptions.querySelectorAll('input'));
+const samplePoints = demoPoints();
+const sampleRoute = makeRouteOverlay(samplePoints);
+const samplePoint = { ...samplePoints[86], speed: 17.3 };
+const sampleSizes = { wide: [960, 540], gopro: [960, 720], portrait: [540, 960] };
 
 let points = [];
 let timeline = [];
@@ -374,6 +379,11 @@ function availableFormats() {
 
 function buildThemeChoices() {
   for (const [key, theme] of Object.entries(overlayThemes)) {
+    const option = document.createElement('option');
+    option.value = key;
+    option.textContent = theme.name;
+    ui.designTheme.append(option);
+
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'gallery-option';
@@ -403,43 +413,107 @@ function buildThemeChoices() {
     ui.themeChoices.append(card);
     input.addEventListener('change', () => selectTheme(key));
   }
+  ui.designTheme.addEventListener('change', () => selectTheme(ui.designTheme.value));
   selectTheme(overlayTheme);
 }
 
 function selectTheme(key) {
   overlayTheme = key;
+  ui.designTheme.value = key;
   for (const button of ui.galleryOptions.children) {
     button.setAttribute('aria-pressed', String(button.dataset.theme === key));
   }
   for (const input of ui.themeChoices.querySelectorAll('input')) input.checked = input.value === key;
+  drawDesignPreview();
   if (ui.exportDialog.open) refreshOverlayPreview();
 }
 
+function drawSampleBackground(ctx, width, height, background) {
+  const image = ui.heroArt;
+  if (background === 'blocks' && image.naturalWidth) {
+    const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+    const sourceWidth = width / scale, sourceHeight = height / scale;
+    ctx.drawImage(image, (image.naturalWidth - sourceWidth) * .8, (image.naturalHeight - sourceHeight) * .6,
+      sourceWidth, sourceHeight, 0, 0, width, height);
+    return;
+  }
+  const light = background === 'light';
+  ctx.fillStyle = light ? '#dbe4e8' : '#30363c';
+  ctx.fillRect(0, 0, width, height);
+  ctx.strokeStyle = light ? '#bfccd3' : '#454d54';
+  for (let offset = -height; offset < width; offset += 75) {
+    ctx.beginPath();
+    ctx.moveTo(offset, height);
+    ctx.lineTo(offset + height, 0);
+    ctx.stroke();
+  }
+}
+
+function drawDesignPreview() {
+  const canvas = ui.designPreview;
+  const ratio = ui.designRatio.value;
+  const [width, height] = sampleSizes[ratio];
+  canvas.dataset.ratio = ratio;
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  drawSampleBackground(ctx, width, height, ui.designBackground.value);
+  const options = checkedOverlays();
+  drawTelemetryOverlays(ctx, width, height, samplePoint, samplePoint.cts, {
+    options, theme: overlayTheme, style: ui.overlayStyle.value, speedScale: 120,
+  }, sampleRoute, 1.24);
+  const theme = overlayThemes[overlayTheme];
+  ui.designPreviewName.textContent = theme.name;
+  canvas.setAttribute('aria-label', `${theme.name}のオーバーレイのサンプル`);
+  ui.designStyleLabel.classList.toggle('hidden', overlayTheme !== 'classic' || !options.speed);
+}
+
 function drawGallery() {
-  const blockStyle = ui.siteStyle.value === 'blocks';
+  const background = ui.siteStyle.value === 'blocks' ? 'blocks' : 'dark';
   for (const button of ui.galleryOptions.children) {
     const canvas = button.querySelector('canvas');
     const { width, height } = canvas;
     const ctx = canvas.getContext('2d');
-    if (blockStyle && ui.heroArt.naturalWidth) {
-      const sourceWidth = ui.heroArt.naturalHeight * width / height;
-      const left = (ui.heroArt.naturalWidth - sourceWidth) * .8;
-      ctx.drawImage(ui.heroArt, left, 0, sourceWidth, ui.heroArt.naturalHeight, 0, 0, width, height);
-    } else {
-      ctx.fillStyle = '#30363c';
-      ctx.fillRect(0, 0, width, height);
-      ctx.strokeStyle = '#454d54';
-      for (let offset = -height; offset < width; offset += 75) {
-        ctx.beginPath();
-        ctx.moveTo(offset, height);
-        ctx.lineTo(offset + height, 0);
-        ctx.stroke();
-      }
-    }
-    drawTelemetryOverlays(ctx, width, height, { speed: 17.3 }, 0, {
+    drawSampleBackground(ctx, width, height, background);
+    drawTelemetryOverlays(ctx, width, height, samplePoint, 0, {
       options: { speed: true }, theme: button.dataset.theme, style: 'gauge', speedScale: 120, zoom: 2.3,
     });
   }
+}
+
+function checkedOverlays(onlyAvailable = false) {
+  return Object.fromEntries(overlayInputs.map(input => [
+    input.name, input.checked && (!onlyAvailable || !input.disabled),
+  ]));
+}
+
+function buildDesignControls() {
+  const fieldset = ui.overlayOptions.cloneNode(true);
+  fieldset.removeAttribute('id');
+  ui.designOptions.append(fieldset);
+  const sampleInputs = new Map(Array.from(fieldset.querySelectorAll('input'), input => [input.name, input]));
+  fieldset.addEventListener('change', event => {
+    const input = overlayInputs.find(input => input.name === event.target.name);
+    if (input) input.checked = event.target.checked;
+    drawDesignPreview();
+  });
+  ui.overlayOptions.addEventListener('change', () => {
+    for (const input of overlayInputs) sampleInputs.get(input.name).checked = input.checked;
+    drawDesignPreview();
+  });
+
+  ui.designStyle.replaceChildren(...Array.from(ui.overlayStyle.options, option => option.cloneNode(true)));
+  ui.designStyle.value = ui.overlayStyle.value;
+  ui.designStyle.addEventListener('change', () => {
+    ui.overlayStyle.value = ui.designStyle.value;
+    drawDesignPreview();
+  });
+  ui.overlayStyle.addEventListener('change', () => {
+    ui.designStyle.value = ui.overlayStyle.value;
+    drawDesignPreview();
+  });
+  ui.designRatio.addEventListener('change', drawDesignPreview);
+  ui.designBackground.addEventListener('change', drawDesignPreview);
 }
 
 function setOverlayAvailability() {
@@ -482,9 +556,8 @@ function configureExportDialog() {
 }
 
 function overlaySettings() {
-  const options = Object.fromEntries(overlayInputs.map(input => [input.name, input.checked && !input.disabled]));
   return {
-    options,
+    options: checkedOverlays(true),
     theme: overlayTheme,
     style: ui.overlayStyle.value,
     speedScale: Math.max(60, Math.ceil((stats?.maxSpeed ?? 0) * 3.6 / 20) * 20),
@@ -759,9 +832,13 @@ ui.csvButton.addEventListener('click', () => download('\uFEFF' + toCsv(points), 
 ui.gpxButton.addEventListener('click', () => download(toGpx(points, ui.activityName.textContent), 'application/gpx+xml', `${ui.activityName.textContent}.gpx`));
 
 window.addEventListener('beforeunload', () => { if (videoUrl) URL.revokeObjectURL(videoUrl); });
+buildDesignControls();
 buildThemeChoices();
 drawGallery();
-ui.heroArt.addEventListener('load', drawGallery);
+ui.heroArt.addEventListener('load', () => {
+  drawGallery();
+  drawDesignPreview();
+});
 ui.siteStyle.addEventListener('change', () => {
   document.documentElement.dataset.siteStyle = ui.siteStyle.value;
   drawGallery();

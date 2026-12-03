@@ -155,7 +155,40 @@
 
         <section class="overlay-gallery" id="overlayGallery" aria-labelledby="galleryTitle">
           <h2 id="galleryTitle">オーバーレイのデザイン</h2>
-          <p>選んだデザインは書き出し画面で変更できます。</p>
+          <p>デザインと表示項目は書き出しに引き継ぎます。背景と画面比率はサンプル表示用です。</p>
+          <div class="design-preview-layout">
+            <figure class="design-preview">
+              <div class="design-preview-stage">
+                <canvas id="designPreview" width="960" height="540" role="img" aria-label="オーバーレイのサンプル"></canvas>
+              </div>
+              <figcaption><strong id="designPreviewName"></strong><span>サンプルデータ</span></figcaption>
+            </figure>
+            <div class="design-controls">
+              <div class="design-view-controls">
+                <label class="design-theme-control">デザイン
+                  <select id="designTheme"></select>
+                </label>
+                <label>背景
+                  <select id="designBackground">
+                    <option value="dark">暗い背景</option>
+                    <option value="light">明るい背景</option>
+                    <option value="blocks">ブロック風</option>
+                  </select>
+                </label>
+                <label>画面比率
+                  <select id="designRatio">
+                    <option value="wide">横長（16:9）</option>
+                    <option value="gopro">GoPro（4:3）</option>
+                    <option value="portrait">縦長（9:16）</option>
+                  </select>
+                </label>
+              </div>
+              <div id="designOptions"></div>
+              <label id="designStyleLabel" class="hidden">速度メーターの表示
+                <select id="designStyle"></select>
+              </label>
+            </div>
+          </div>
           <div class="gallery-options" id="galleryOptions" role="group" aria-labelledby="galleryTitle"></div>
         </section>
       </main>

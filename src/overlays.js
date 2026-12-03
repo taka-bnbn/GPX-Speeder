@@ -11,7 +11,8 @@ export const overlayThemes = {
 };
 
 export function overlayScale(width, height) {
-  return Math.min(width / 1920, height / 1080);
+  const layoutWidth = width < height ? 960 : 1920;
+  return Math.min(width / layoutWidth, height / 1080);
 }
 
 export function makeRouteOverlay(points) {
